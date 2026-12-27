@@ -2866,8 +2866,14 @@ fn picture(
     if let Some(picture) = crate::pictures::get(key) {
         return Some(Ok(picture));
     }
-    let picture = decoder.decode_picture(request.full_floats)?;
-    let picture = picture.map(|frame| Arc::new(Compact::of(frame, request)));
+    let picture = match decoder.decode_part(request.full_floats) {
+        Some(part) => part.map(|(frame, part)| Compact::of_part(frame, part, request)),
+        None => {
+            let picture = decoder.decode_picture(request.full_floats)?;
+            picture.map(|frame| Compact::of(frame, request))
+        }
+    };
+    let picture = picture.map(Arc::new);
     if let Ok(picture) = &picture {
         crate::pictures::keep(key, picture);
     }

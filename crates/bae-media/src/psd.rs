@@ -1,13 +1,16 @@
 //! A document is shared by its layer sources. Each source decodes just its own channels.
 use crate::{
     AlphaMode, ColorInfo, CpuFrame, FrameRequest, MediaError, MediaFormat, MediaInfo, MediaKind,
-    MediaSource, PixelAspect, PixelFormat, SampleType, TransferFunction, VideoInfo,
+    MediaSource, Part, PixelAspect, PixelFormat, SampleType, TransferFunction, VideoInfo,
 };
-use bae_interop_psd::{bounds, decode, format::PsdFile};
+use bae_interop_psd::{
+    Picture, Pixels, Samples, bounds, decode, decode_as_saved, decode_shown, format::PsdFile,
+};
 use bae_model::psd::LayerImage;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::SystemTime;
 
@@ -18,6 +21,14 @@ struct DocumentCache {
     pending: Option<Arc<PsdFile>>,
 }
 static DOCUMENTS: LazyLock<Mutex<DocumentCache>> = LazyLock::new(Mutex::default);
+
+/// Tests: all of a picture is decoded into 32-bit floats, whatever the file has.
+static AS_FLOATS: AtomicBool = AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn decode_as_floats(on: bool) {
+    AS_FLOATS.store(on, Ordering::Relaxed);
+}
 
 pub fn prepare(path: &Path, reload: bool) -> Result<Arc<PsdFile>, MediaError> {
     let metadata = path.metadata().map_err(|e| MediaError::io(path, e))?;
@@ -130,23 +141,66 @@ impl MediaSource for Source {
         }))
     }
 
-    fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
-        let pixels =
-            decode(&self.doc, self.layer).map_err(|e| MediaError::decode(&self.info.path, e))?;
-        let mut rgba = pixels.rgba;
-        for px in &mut rgba {
-            *px = crate::still::finite::floats(*px, request.full_floats);
+    /// (A document of 30 layers is 30 pictures as large as its canvas, most of them empty.)
+    fn decode_part(&mut self, full: bool) -> Option<Result<(CpuFrame, Part), MediaError>> {
+        if AS_FLOATS.load(Ordering::Relaxed) {
+            return None;
         }
         let video = self.info.video.as_ref().expect("PSD video metadata");
-        Ok(CpuFrame {
-            width: pixels.width,
-            height: pixels.height,
-            format: PixelFormat::Rgba32Float,
-            data: bytemuck::cast_slice(&rgba).to_vec(),
+        let picture = [video.width, video.height];
+        let part = decode_shown(&self.doc, self.layer)
+            .map(|(shown, origin)| (self.frame(shown, full), Part { origin, picture }))
+            .map_err(|e| MediaError::decode(&self.info.path, e));
+        Some(part)
+    }
+
+    fn decode_cpu(&mut self, request: &FrameRequest) -> Result<CpuFrame, MediaError> {
+        let error = |e| MediaError::decode(&self.info.path, e);
+        let picture = match AS_FLOATS.load(Ordering::Relaxed) {
+            true => {
+                let Pixels {
+                    width,
+                    height,
+                    rgba,
+                } = decode(&self.doc, self.layer).map_err(error)?;
+                let rgba = Samples::Floats(rgba);
+                Picture {
+                    width,
+                    height,
+                    rgba,
+                }
+            }
+            false => decode_as_saved(&self.doc, self.layer).map_err(error)?,
+        };
+        Ok(self.frame(picture, request.full_floats))
+    }
+}
+
+impl Source {
+    fn frame(&self, picture: Picture, full_floats: bool) -> CpuFrame {
+        let (format, data) = match picture.rgba {
+            Samples::Eight(rgba) => (PixelFormat::Rgba8, rgba.into_flattened()),
+            Samples::Sixteen(rgba) => (PixelFormat::Rgba16, rgba.into_flattened().into_flattened()),
+            Samples::Floats(mut rgba) => {
+                for px in &mut rgba {
+                    *px = crate::still::finite::floats(*px, full_floats);
+                }
+                (
+                    PixelFormat::Rgba32Float,
+                    bytemuck::cast_slice(&rgba).to_vec(),
+                )
+            }
+        };
+        let video = self.info.video.as_ref().expect("PSD video metadata");
+        CpuFrame {
+            width: picture.width,
+            height: picture.height,
+            format,
+            data,
             alpha: video.alpha,
             color: video.color.clone(),
             pixel_aspect: video.pixel_aspect,
-        })
+        }
     }
 }
 
@@ -164,7 +218,7 @@ impl bae_gpu::WarmUp for Photoshop {
             canvas: false,
             mask: Default::default(),
         };
-        decode(&file, Some(selection))
+        decode_as_saved(&file, Some(selection))
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
