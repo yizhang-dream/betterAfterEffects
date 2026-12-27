@@ -555,7 +555,9 @@ impl SettingsDialog {
         let mut outcome = Outcome::None;
         // Clicks outside the window do nothing (modal), without dimming the app.
         let screen = ctx.content_rect();
-        egui::Area::new(egui::Id::new("bae-settings-blocker"))
+        let blocker = egui::Id::new("bae-settings-blocker");
+        crate::panel::set_see_through(ctx, blocker);
+        egui::Area::new(blocker)
             .order(egui::Order::Middle)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {

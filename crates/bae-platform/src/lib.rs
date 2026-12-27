@@ -31,6 +31,7 @@ pub mod registry;
 pub mod settings;
 pub mod single_instance;
 mod stack;
+pub mod system;
 mod time;
 #[cfg(windows)]
 pub mod unseen;

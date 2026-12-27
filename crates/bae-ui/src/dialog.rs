@@ -354,6 +354,7 @@ fn blocker_layer(id: Id) -> egui::LayerId {
 /// work, and nothing says so.
 pub fn block_background(ctx: &egui::Context, id: Id) {
     let rect = ctx.content_rect();
+    crate::panel::set_see_through(ctx, blocker_layer(id).id);
     egui::Area::new(blocker_layer(id).id)
         .order(Order::Foreground)
         .fixed_pos(rect.min)
