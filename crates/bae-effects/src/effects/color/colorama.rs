@@ -67,7 +67,7 @@ pub fn output_cycle_value(stops: &[[f32; 5]]) -> Value {
     data.resize(8 * STOPS, 0);
     data.extend((stops.len() as u32).to_be_bytes());
     data.extend([0; 4]);
-    Value::Bytes(data)
+    Value::Bytes(data.into())
 }
 
 pub(crate) fn builtin() -> Builtin {
@@ -201,7 +201,7 @@ mod tests {
         data[..8].copy_from_slice(&[0, 0, 0x40, 0, 0xff, 0x33, 0, 0x66]);
         data[8..16].copy_from_slice(&[0, 0, 0x80, 0, 0x80, 0xff, 0xff, 0]);
         data[8 * STOPS + 3] = 2;
-        let value = Value::Bytes(data.clone());
+        let value = Value::Bytes(data.clone().into());
         let stops = output_cycle(1, Some(&value));
         let half = 128. / 255.;
         assert_eq!(stops, [[0.25, 0.2, 0., 0.4, 1.], [0.5, 1., 1., 0., half]]);
@@ -210,9 +210,12 @@ mod tests {
         let hue = output_cycle(1, None);
         assert_ne!(output_cycle(3, Some(&value)), stops);
         for broken in [vec![], vec![0; 520], data[..100].to_vec()] {
-            assert_eq!(output_cycle(1, Some(&Value::Bytes(broken))), hue);
+            assert_eq!(output_cycle(1, Some(&Value::Bytes(broken.into()))), hue);
         }
         let before = b"[[0.25,0.2,0.0,0.4,1.0]]".to_vec();
-        assert_eq!(output_cycle(1, Some(&Value::Bytes(before))), stops[..1]);
+        assert_eq!(
+            output_cycle(1, Some(&Value::Bytes(before.into()))),
+            stops[..1]
+        );
     }
 }

@@ -510,7 +510,7 @@ fn orientation_and_jpeg_survive_a_rename_with_an_opaque_effect() {
     let layer = &mut doc.prims[1].children[0].children[0].children[0];
     layer.children[0].children[0].spec.attrs.insert(
         "param:0002".into(),
-        AttrSpec::with_value(Value::Bytes(vec![1, 2, 3])),
+        AttrSpec::with_value(Value::Bytes(vec![1, 2, 3].into())),
     );
     let mut edited = doc.clone();
     edited.prims[1].children[0].children[0].children[0]

@@ -4901,7 +4901,7 @@ fn what_a_plug_in_keeps_goes_with_its_effect() {
     let comp = fx.comp();
     let layer = fx.layer(&comp, "solid", json!({}));
     let other = fx.layer(&comp, "solid", json!({}));
-    let state = Value::Bytes((0..=255).collect());
+    let state = Value::Bytes((0..=255).collect::<Vec<u8>>().into());
     // As an AE preset brings it.
     let preset = json!([{"match_name": "Plugin/Scene", "values": {"state": state}}]);
     let out = fx.run(

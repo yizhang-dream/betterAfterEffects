@@ -605,7 +605,7 @@ mod tests {
         let mut reg = EffectRegistry::new();
         reg.register(def);
         let m = "ADBE Easy Levels2";
-        reg.check_param(m, "param:0002", &Value::Bytes(vec![0; 8]))
+        reg.check_param(m, "param:0002", &Value::Bytes(vec![0; 8].into()))
             .unwrap();
         reg.check_param(m, "param:0002", &Value::FloatList(vec![0.0; 25]))
             .unwrap();

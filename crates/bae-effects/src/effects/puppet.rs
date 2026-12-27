@@ -128,7 +128,7 @@ pub(crate) fn puppet_effect() -> Builtin {
         "Mesh",
         "网格",
         ParamKind::ArbitraryData,
-        Some(Value::Bytes(Vec::new())),
+        Some(Value::Bytes(Vec::new().into())),
     );
     let mut def = def.ae_match_name("ADBE FreePin3 Mesh").static_param();
     def.hide_last();
