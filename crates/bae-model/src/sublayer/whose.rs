@@ -743,6 +743,10 @@ impl Sublayer {
                 }
             };
             if now != on {
+                if !revert.again {
+                    // (What covers it may have come when it was gone.)
+                    turns.hang(spot, value, (id, attr.to_owned(), mark.part, on));
+                }
                 continue;
             }
             let mut spec = self.attr(&path, attr).cloned().unwrap_or_default();
