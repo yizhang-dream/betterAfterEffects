@@ -1,0 +1,39 @@
+name: tmp slow gpu
+on: { push: { branches: ['tmp/slow-gpu-aexmac'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/slow-gpu-aexmac', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, RUST_BACKTRACE: 1, BAE_GPU_VALIDATION: '0', CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16, CARGO_PROFILE_RELEASE_DEBUG: 'false' }
+jobs:
+  run:
+    runs-on: macos-15
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-gpu-mac, save-if: true, cache-on-failure: true }
+      - name: run
+        run: |
+          mkdir -p $HOME/r; : > $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-aex-host
+          Q
+          ( cargo test --locked --release -p bae-aex-host ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-aex-runner
+          Q
+          ( cargo test --locked --release -p bae-aex-runner ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-aex
+          Q
+          ( cargo test --locked --release -p bae-aex ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo clippy --locked --release -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-render --all-targets -- -D warnings
+          Q
+          ( cargo clippy --locked --release -p bae-aex-host -p bae-aex-runner -p bae-aex -p bae-render --all-targets -- -D warnings ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          echo DONE >> $HOME/r/log.txt; tail -60 $HOME/r/log.txt
+      - name: result
+        if: always()
+        run: |
+          cd $HOME/r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-aexmac
