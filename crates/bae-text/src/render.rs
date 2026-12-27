@@ -1205,7 +1205,15 @@ fn text_outlines(text: &TextLayout) -> bae_render::source::Outlines {
                 }
                 let contours = &mut out.fills.last_mut().expect("pushed").contours;
                 for path in batch {
-                    bae_render::mask::flatten(matrix * path, 0.25, |el| match el {
+                    // Drawn flat each character is filled by itself. Here they are filled as
+                    // one: where a character of another font lies over it, both have to run the
+                    // same way round.
+                    let path = matrix * path;
+                    let path = match kurbo::Shape::area(&path) < 0. {
+                        true => path.reverse_subpaths(),
+                        false => path,
+                    };
+                    bae_render::mask::flatten(path, 0.25, |el| match el {
                         kurbo::PathEl::MoveTo(p) => contours.push(vec![[p.x, p.y]]),
                         kurbo::PathEl::LineTo(p) => {
                             if let Some(c) = contours.last_mut() {
@@ -1267,6 +1275,11 @@ mod outline_tests {
         let out = text_outlines(&layout);
         let contours: Vec<&Vec<[f64; 2]>> = out.fills.iter().flat_map(|f| &f.contours).collect();
         assert_eq!(contours.len(), 2, "outside and hole");
+        let area = |c: &&Vec<[f64; 2]>| bae_render::model::area::signed_area(c);
+        assert!(
+            contours.iter().map(area).sum::<f64>() > 0.,
+            "whatever way the font's outlines run"
+        );
         let ys: Vec<f64> = contours
             .iter()
             .flat_map(|c| c.iter().map(|p| p[1]))
