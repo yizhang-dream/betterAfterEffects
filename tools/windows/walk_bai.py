@@ -24,7 +24,8 @@ WORDS = {
     "zh-CN": {"Canvas": "画布", "New Document": "新建文档", "Create": "创建", "Layers": "图层", "Properties": "属性",
               "File": "文件", "Object": "对象", "Path": "路径", "Save as Illustrator File...": "存储为 Illustrator 文件...", "Swatches": "色板", "Evening": "傍晚",
               "Artboards": "画板", "Window": "窗口",
-              "Expand": "展开", "Select": "选择", "Edit": "编辑", "Effect": "效果"},
+              "Expand": "展开", "Select": "选择", "Edit": "编辑", "Effect": "效果",
+              "Color": "颜色", "Gradient": "渐变", "Stroke": "描边", "Type": "文字"},
     "en": {},
 }
 
@@ -98,6 +99,20 @@ class Walk:
         self.hand.drag(self.canvas(*start), self.canvas(*end))
         self.settle()
 
+    def open_panel(self, name):
+        """Out of the Window menu; `False`: it is not there then."""
+        menu = self.middle("Window")
+        if menu:
+            self.hand.click(menu)
+            self.settle()
+            lines = [n for n in self.seen() if n[0] == self.word(name) and n[3] > n[1]]
+            if lines:
+                # (A tab with the same name is at the right.)
+                line = min(lines, key=lambda n: n[1])
+                self.hand.click(((line[1] + line[3]) / 2, (line[2] + line[4]) / 2))
+                self.settle()
+        return bool(self.rect(name))
+
     def places(self):
         """`transform:position` of everything on the canvas, as it is written."""
         return re.findall(r"transform:position: ([^\n]*)", self.tree("/drawings"))
@@ -153,6 +168,8 @@ def tools(w):
 
     # Two rectangles over one another: the first is painted, its outline gets a point and is cut.
     w.drag("M", (0.10, 0.10), (0.18, 0.22))
+    for name in ("Color", "Stroke", "Gradient", "Swatches"):
+        w.step("panel_" + name.lower(), w.open_panel(name) and w.rect("Canvas"), f"Window > {name}")
     before = w.tree("/drawings")
     tile = w.middle("Evening")
     if tile:
@@ -223,20 +240,13 @@ def tools(w):
     now = len(re.findall(r"\bguide: true", w.tree("/drawings")))
     w.step("guide", now == guides + 1, f"Ctrl+R and a drag out of the ruler: {now - guides} guide more")
     press("V")
-    menu = w.middle("Window")
-    if menu:
-        hand.click(menu)
-        w.settle()
-        line = w.middle("Artboards")
-        if line:
-            hand.click(line)
-            w.settle()
+    w.open_panel("Artboards")
     w.step("artboards", w.rect("Artboards"), "Window > Artboards")
 
 
 def walk(w, saved, project):
     hand = w.hand
-    w.step("empty", w.middle("New Document"), "nothing is open: a button for a new document")
+    w.step("empty", w.rect("Type"), "the Home screen, and the menus have Illustrator's names")
 
     press("Ctrl+N")
     w.settle(3)
