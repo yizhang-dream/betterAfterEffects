@@ -32,6 +32,19 @@ pub struct System {
 
 pub use platform::{addresses, load, system, uptime};
 
+/// The system as its users call it: `Windows 11 Pro 10.0.26200`, `macOS 27.0`.
+pub fn name() -> String {
+    #[cfg(target_os = "macos")]
+    if let Some(version) = platform::macos() {
+        return format!("macOS {version}");
+    }
+    let system = system();
+    match cfg!(windows) {
+        true => format!("{} {}", system.version, system.release),
+        false => format!("Linux {}", system.release),
+    }
+}
+
 #[cfg(unix)]
 mod platform {
     use super::{Address, System};
@@ -64,23 +77,30 @@ mod platform {
 
     #[cfg(target_vendor = "apple")]
     fn processor() -> String {
-        let mut name = [0 as libc::c_char; 256];
-        let mut size = name.len();
-        // SAFETY: `name` has `size` characters.
-        let read = unsafe {
+        kernel(c"machdep.cpu.brand_string").unwrap_or_default()
+    }
+
+    /// The version of macOS (`uname` has that of its kernel).
+    #[cfg(target_os = "macos")]
+    pub(super) fn macos() -> Option<String> {
+        kernel(c"kern.osproductversion")
+    }
+
+    #[cfg(target_vendor = "apple")]
+    fn kernel(value: &CStr) -> Option<String> {
+        let mut read = [0 as libc::c_char; 256];
+        let mut size = read.len();
+        // SAFETY: `read` has `size` characters.
+        let done = unsafe {
             libc::sysctlbyname(
-                c"machdep.cpu.brand_string".as_ptr(),
-                name.as_mut_ptr().cast(),
+                value.as_ptr(),
+                read.as_mut_ptr().cast(),
                 &mut size,
                 std::ptr::null_mut(),
                 0,
             )
         };
-        if read == 0 {
-            text(&name)
-        } else {
-            String::new()
-        }
+        (done == 0).then(|| text(&read))
     }
 
     #[cfg(not(target_vendor = "apple"))]
@@ -363,6 +383,10 @@ mod tests {
         assert!(!system.hostname.is_empty() && !system.version.is_empty());
         assert!(system.release.split('.').count() >= 3, "{system:?}");
         assert!(super::uptime() > 1.0);
+        let name = super::name();
+        let system = std::env::consts::OS;
+        assert!(name.to_lowercase().starts_with(system), "{name}");
+        assert!(name.contains(char::is_numeric), "{name}");
         let addresses = super::addresses();
         let home = addresses.iter().find(|a| a.internal && a.address.is_ipv4());
         let home = home.expect("127.0.0.1");

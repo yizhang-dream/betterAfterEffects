@@ -386,7 +386,12 @@ pub struct SettingsDialog {
     color_before: Option<(&'static str, String)>,
     /// A custom skin's color being picked: the skin before, for Cancel.
     skin_edit: Option<skins::SkinEdit>,
+    /// Draws the page called About ([`Self::with_about`]).
+    about: Option<HostPage>,
 }
+
+/// A page only the host can draw; what was pressed on it that the host has to run.
+pub type HostPage = Box<dyn FnMut(&mut Ui) -> Option<&'static str> + Send>;
 
 impl SettingsDialog {
     /// Update the Audio page from the already-open preview stream.
@@ -408,6 +413,12 @@ impl SettingsDialog {
         self.audio_channels = channels;
         self.audio_rate = rate;
         self.audio_buffer_ms = buffer_ms;
+    }
+
+    /// The page called About: it has pictures and links of the program's own.
+    pub fn with_about(mut self, page: HostPage) -> Self {
+        self.about = Some(page);
+        self
     }
 
     /// Buttons the host handles from [`Self::take_requests`]; every other button
@@ -920,6 +931,10 @@ impl SettingsDialog {
                         });
                         ui.add_space(40.0);
                     });
+            }
+            Item::Preview("about") => {
+                let pressed = self.about.as_mut().and_then(|draw| draw(ui));
+                self.requests.extend(pressed.map(str::to_owned));
             }
             Item::Preview(_) => expression_preview::show(ui, &self.draft),
             Item::When(w, item) => {

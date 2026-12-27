@@ -87,7 +87,7 @@ fn notice_hover_id() -> egui::Id {
 
 /// The About window's version line: [`bae_platform::version_line`] with the
 /// build kind translated (the line itself stays English for logs).
-fn about_version() -> String {
+pub(super) fn about_version() -> String {
     let build = if cfg!(debug_assertions) {
         tr("debug")
     } else {
@@ -364,7 +364,6 @@ pub(crate) fn hardware_information(
 pub struct Workspace {
     workbench: Workbench,
     fullscreen_before_preview: Option<bool>,
-    show_about: bool,
     home: bool,
     /// Preferences (app resource `Arc<PrefsStore>`; in memory when absent).
     prefs: Arc<bae_prefs::PrefsStore>,
@@ -392,6 +391,10 @@ pub struct Workspace {
     settings_page: Option<&'static str>,
     /// AE-style alerts in turn (the first shows), over everything else.
     alerts: std::collections::VecDeque<PendingAlert>,
+    /// New versions of BAE; none in tests and where nobody looks.
+    pub updates: Option<crate::updates::Updates>,
+    /// Why BAE cannot be restarted for one now ([`Self::updates`]), as the shell knows.
+    pub busy: Option<&'static str>,
 }
 
 /// An AE-style alert ([`bae_ui::dialog::alert`]) waiting for its answer:
@@ -442,7 +445,6 @@ impl Workspace {
         Self {
             workbench,
             fullscreen_before_preview: None,
-            show_about: false,
             home: false,
             audio_page_visible: false,
             crash_repair: None,
@@ -455,6 +457,8 @@ impl Workspace {
             aep_query: false,
             settings_page: None,
             alerts: std::collections::VecDeque::new(),
+            updates: None,
+            busy: None,
             prefs,
             settings: bae_ui::settings::SettingsDialog::default()
                 .with_cache_root(
@@ -477,10 +481,12 @@ impl Workspace {
                     crate::file_association::RESTORE_AE,
                     bae_ui::settings::IMPORT_SKIN,
                     bae_ui::settings::EXPORT_SKIN,
+                    crate::updates::CHECK_NOW,
                     crate::folders::ADD,
                     crate::folders::AGAIN,
                 ])
-                .with_row_buttons(crate::folders::ROW_BUTTONS),
+                .with_row_buttons(crate::folders::ROW_BUTTONS)
+                .with_about(super::about::page()),
         }
         .with_file_association_unknown()
     }
@@ -561,6 +567,10 @@ impl Workspace {
                 self.workbench.reset_coachmarks();
                 return false;
             }
+            if id == crate::updates::CHECK_NOW {
+                self.check_for_updates();
+                return false;
+            }
             if super::clear_cache::SETTINGS_BUTTONS.contains(&id.as_str())
                 && let Some(purge) = super::clear_cache::Purge::of(id)
             {
@@ -570,6 +580,20 @@ impl Workspace {
             true
         });
         requests
+    }
+
+    /// Whether the window has anything about a new version in it, or will: only then it is
+    /// drawn again for one (looking for one and finding none draws nothing).
+    pub fn shows_updates(&self) -> bool {
+        let updates = self.updates.as_ref();
+        updates.is_some_and(|u| u.shows() || self.settings.is_open())
+    }
+
+    /// Help ▸ Check for Updates…, and the button in Preferences.
+    pub fn check_for_updates(&mut self) {
+        if let Some(updates) = &mut self.updates {
+            updates.check();
+        }
     }
 
     pub fn cache_free_space(&mut self, dir: &std::path::Path, free: u64) {
@@ -845,7 +869,7 @@ impl Workspace {
 
     /// Opens the About window.
     pub fn show_about(&mut self) {
-        self.show_about = true;
+        self.show_settings(Some(super::about::PAGE));
     }
 
     /// Builds the UI for one frame; returns the invocations it produced.
@@ -857,9 +881,32 @@ impl Workspace {
         resources: &Resources,
     ) -> Vec<Invocation> {
         let answered = self.show_alert(ui.ctx());
+        if self.settings.is_open()
+            && let Some(updates) = &self.updates
+        {
+            for (placeholder, value) in updates.infos() {
+                self.settings.set_info(placeholder, value);
+            }
+        }
         let mut out = self.frame_ui(ui, status, doc, resources);
         out.extend(answered);
+        out.extend(self.show_updates(ui.ctx(), resources));
         out
+    }
+
+    /// The box about a new version, over everything but a playback on the whole screen.
+    fn show_updates(&mut self, ctx: &egui::Context, resources: &Resources) -> Option<Invocation> {
+        let updates = self.updates.as_mut()?;
+        let session = resources.get::<bae_ui_motion::SharedSession>();
+        let (playing, whole_screen) = session.map_or((false, false), |s| {
+            let s = s.lock();
+            (s.is_playing(), s.fullscreen_preview())
+        });
+        if whole_screen {
+            return None;
+        }
+        let calm = !playing && !ctx.input(|i| i.pointer.any_down());
+        updates.show(ctx, self.busy, calm)
     }
 
     /// `panels` side by side on black, each `size` large, wrapped at the
@@ -1161,20 +1208,6 @@ impl Workspace {
             if page == Some(crate::folders::PAGE) {
                 self.host_requests.push(crate::folders::LIST.to_owned());
             }
-        }
-        if self.show_about {
-            let mut open = true;
-            egui::Window::new(tr("About BAE"))
-                .open(&mut open)
-                .collapsible(false)
-                .resizable(false)
-                .show(ui.ctx(), |ui| {
-                    ui.heading(bae_platform::APP_NAME);
-                    ui.label(about_version());
-                    ui.label(tr("GPU-first motion graphics and compositing."));
-                    ui.label(tr("License: {license}").replace("{license}", "Apache-2.0"));
-                });
-            self.show_about = open;
         }
         out
     }
