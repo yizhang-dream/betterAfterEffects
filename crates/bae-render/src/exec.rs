@@ -369,7 +369,10 @@ pub(crate) fn execute(
     output: Option<crate::renderer::DisplayOutput>,
     probe: Option<(usize, &crate::probe::Pipeline)>,
 ) -> Result<Executed, RenderError> {
-    let timed = timing.cpu;
+    let dump = slow_dump();
+    let timed = timing.cpu || dump;
+    let (dump_began, dump_pool) = (std::time::Instant::now(), pool.stats());
+    let mut waits: Vec<(usize, std::time::Duration, u64)> = Vec::new();
     let mut gpu_timer = timing.gpu;
     let paced = timing.paced;
     let mut surfaces: Vec<(crate::cache::FrameKey, u64, GpuImage)> = Vec::new();
@@ -1350,11 +1353,13 @@ pub(crate) fn execute(
             in_parts = true;
         }
         if wait {
+            let began = std::time::Instant::now();
             ctx.pipelines.forget_views(&mut once);
             submitter.wait()?;
             device
                 .poll(wgpu::PollType::wait_indefinitely())
                 .map_err(bae_gpu::GpuError::from)?;
+            waits.push((position, began.elapsed(), dropped));
             dropped = 0;
         }
         if let Some(started) = started {
@@ -1376,6 +1381,60 @@ pub(crate) fn execute(
                 ctx.mesh_depths.remove(&id.index());
             }
         });
+    }
+    if dump {
+        let now = pool.stats();
+        eprintln!(
+            "FRAME {} steps {} nodes {} parts {} budget {} MiB most {} MiB in_use {} MiB | exec {:.2} ms before_steps {:.2} waits {} {:.2} ms | pool {:?} -> {:?}",
+            graph.nodes[graph.output.index()].pixel_scale,
+            steps.len(),
+            graph.nodes.len(),
+            plan.parts,
+            plan.budget >> 20,
+            plan.most >> 20,
+            now.bytes_in_use >> 20,
+            dump_began.elapsed().as_secs_f64() * 1e3,
+            dump_began.elapsed().as_secs_f64() * 1e3
+                - node_times.iter().map(|t| t.as_secs_f64()).sum::<f64>() * 1e3,
+            waits.len(),
+            waits.iter().map(|w| w.1.as_secs_f64()).sum::<f64>() * 1e3,
+            dump_pool,
+            now,
+        );
+        for w in &waits {
+            eprintln!(
+                "  wait after step {} {:.2} ms, {} MiB dropped",
+                w.0,
+                w.1.as_secs_f64() * 1e3,
+                w.2 >> 20
+            );
+        }
+        for (position, step) in steps.iter().enumerate() {
+            let node = &graph.nodes[step.node];
+            let (kind, name) = match &node.kind {
+                NodeKind::Mask(_) => ("mask", String::new()),
+                NodeKind::Fill(_) => ("fill", String::new()),
+                NodeKind::Source(n) => ("source", n.layer.to_string()),
+                NodeKind::Mix(n) => ("mix", n.layer.to_string()),
+                NodeKind::Effect(n) => (
+                    "effect",
+                    format!("{} {}", n.instance.effect, n.instance.path),
+                ),
+                NodeKind::DepthBlur(_) => ("dof", String::new()),
+                NodeKind::ShadowMap(_) => ("shadow", String::new()),
+                NodeKind::Mesh(_) => ("mesh", String::new()),
+                NodeKind::Sky(_) => ("sky", String::new()),
+                NodeKind::Composite(n) => ("composite", format!("{} ops {:?}", n.prim, step.ops)),
+            };
+            eprintln!(
+                "  {position} #{} {kind} {:?} scale {:.2} {} cpu {:.3} {name}",
+                step.node,
+                node.rect.size(),
+                node.pixel_scale,
+                if drawn[step.node] { "drawn" } else { "cached" },
+                node_times[step.node].as_secs_f64() * 1e3,
+            );
+        }
     }
     if !ctx.dof_batch.is_empty() {
         ctx.flush_dof(&mut encoder, format);
@@ -3067,4 +3126,9 @@ pub(crate) fn record_output_pass(
     pass.set_bind_group(0, &group, &[]);
     pass.set_scissor_rect(0, 0, w.max(1), h.max(1));
     pass.draw(0..3, 0..1);
+}
+
+fn slow_dump() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("BAE_SLOW_DUMP").is_some())
 }

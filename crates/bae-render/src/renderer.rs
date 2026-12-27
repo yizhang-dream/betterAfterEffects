@@ -1620,6 +1620,20 @@ impl Renderer {
         self.overwritten_before
             .extend(executed.overwritable.iter().copied());
         let encode = encode_start.elapsed();
+        if std::env::var_os("BAE_SLOW_DUMP").is_some() {
+            #[cfg(feature = "media")]
+            let memory = bae_media::memory::gpu_memory()
+                .map(|m| (m.used >> 20, m.budget >> 20, m.limit() >> 20));
+            #[cfg(not(feature = "media"))]
+            let memory: Option<(u64, u64, u64)> = None;
+            eprintln!(
+                "RENDER at {:.3} s: build {:.2} ms, encode {:.2} ms; frames {:?}; gpu memory (used, budget, limit) MiB {memory:?}",
+                comp.time.as_seconds(),
+                build.as_secs_f64() * 1e3,
+                encode.as_secs_f64() * 1e3,
+                self.frames.stats(),
+            );
+        }
         self.pool.end_frame();
         self.shadow_maps.end_frame();
         bae_model::cache_memory::next_frame();
