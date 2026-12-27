@@ -101,11 +101,13 @@ impl TimelinePanel {
                     color::TIMELINE_BG
                 },
             );
-            p.hline(
-                rect.x_range(),
-                rect.bottom() - 0.5,
-                Stroke::new(1.0, color::SEPARATOR),
-            );
+            if !matches!(row.kind, RowKind::Waveform { line } if line + 1 < WAVEFORM_ROWS) {
+                p.hline(
+                    rect.x_range(),
+                    rect.bottom() - 0.5,
+                    Stroke::new(1.0, color::SEPARATOR),
+                );
+            }
         }
         let base = ui.id().with((layer.as_str(), row.depth, row_key(row)));
         let rid = |s: &str| base.with(s);
@@ -704,21 +706,33 @@ impl TimelinePanel {
                     self.layer_markers_ui(graph_ui, cx, session, info, axis, layer, rect);
                 }
             }
-            RowKind::Waveform => {
+            RowKind::Waveform { line } => {
+                if line + 1 < WAVEFORM_ROWS && !last_visible {
+                    return;
+                }
+                let top = rect.top() - *line as f32 * ROW_H;
+                let area = Rect::from_min_size(
+                    pos2(graph.left(), top),
+                    vec2(graph.width(), WAVEFORM_ROWS as f32 * ROW_H),
+                );
                 ui.painter().text(
-                    pos2(l + cols.x(Column::Name) + 14.0, cy),
+                    pos2(
+                        l + cols.x(Column::Name) + row.depth as f32 * 14.0 + 12.0,
+                        area.center().y,
+                    ),
                     Align2::LEFT_CENTER,
                     tr("Waveform"),
                     theme::body(),
                     color::TEXT,
                 );
+                // (On the time graph's side: what `ui` paints ends before it.)
                 self.waveforms.draw(
-                    ui,
+                    graph_ui,
                     stage,
                     layer,
                     axis,
-                    graph,
-                    color::TEXT,
+                    area,
+                    waveform::tint(stage, layer),
                     self.display.rectified,
                 );
             }

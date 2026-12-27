@@ -2483,9 +2483,7 @@ impl Runner {
 
     /// Idle time for the plug-in's idle hooks; `script` runs the scripts
     /// they ask for, giving the result as text or the error, and the
-    /// project's timestamp after it. The timestamp after the hooks. BAE stands still
-    /// meanwhile: with a window that waits for the user the runner is stopped, and the next
-    /// one is where they see it ([`RunnerError::Unseen`]). There BAE waits with them.
+    /// project's timestamp after it. The timestamp after the hooks.
     pub fn idle(
         &mut self,
         active_comp: Option<&CompInfo>,
@@ -2497,21 +2495,17 @@ impl Runner {
             active_comp: active_comp.cloned(),
             stamp,
         };
-        let asks = crate::windows::Open::asks;
+        let waits = crate::windows::Open::any;
         self.send(&request)?;
-        self.shows = crate::windows::Shows::OnceItWaits;
-        let mut reply = self.receive_while(RENDER_TIMEOUT, asks)?;
+        let mut reply = self.receive_while(RENDER_TIMEOUT, waits)?;
         loop {
             match reply {
-                Reply::Done => {
-                    self.shows = Default::default();
-                    return Ok(stamp);
-                }
+                Reply::Done => return Ok(stamp),
                 Reply::Script { source } => {
                     let result;
                     (result, stamp) = script(&source);
                     self.send(&Request::ScriptDone { result, stamp })?;
-                    reply = self.receive_while(RENDER_TIMEOUT, asks)?;
+                    reply = self.receive_while(RENDER_TIMEOUT, waits)?;
                 }
                 other => {
                     return Err(RunnerError::Failed(format!("unexpected reply {other:?}")));

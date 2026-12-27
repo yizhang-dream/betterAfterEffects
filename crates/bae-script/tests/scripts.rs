@@ -252,6 +252,57 @@ fn script_windows_have_sizes() {
     );
 }
 
+/// `list.selection == 1`, `layers[list.selection.index]`, `"use " + list.selection.text`: how a
+/// script finds out what was chosen (AE 26.2.1).
+#[test]
+fn a_list_item_is_its_number_or_its_text() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Lists"), list = w.add("dropdownlist", undefined, ["zero", "one", "two"]);
+        list.selection = 1;
+        var s = list.selection, found = -1;
+        for (var i = 0; i < 3; i++) if (list.selection == i) found = i;
+        [found, Number(s), s.valueOf(), String(s), s == "one", s.index, list.find("two").index, list.items[1] === s]
+    "#);
+    assert_eq!(out, norm(json!([1, 1, 1, "one", false, 1, 2, true])));
+}
+
+/// A script that chooses in a list hears of it as when the user does, once and only when the
+/// choice is another one; it does not for any other control (AE 26.2.1).
+#[test]
+fn a_choice_the_script_makes_is_told_to_it() {
+    let out = Fx::new().ok(r#"
+        var w = new Window("palette", "Told"), told = [], r = [];
+        var list = w.add("dropdownlist", undefined, ["a", "b", "c"]), box = w.add("listbox", undefined, ["a", "b", "c"], {multiselect: true});
+        var tree = w.add("treeview"), node = tree.add("node", "n"), check = w.add("checkbox"), slider = w.add("slider");
+        list.onChange = function () { told.push("list " + (this.selection && this.selection.text)); };
+        box.onChange = function () { told.push("box " + (this.selection ? this.selection.length : 0)); };
+        tree.onChange = function () { told.push("tree"); };
+        tree.onExpand = function (item) { told.push("open " + item.text); };
+        check.onClick = check.onChange = slider.onChange = slider.onChanging = function () { told.push("not this"); };
+        list.selection = 1; list.selection = 1; list.selection = list.items[2]; list.remove(2); list.items[0].selected = true;
+        list.removeAll(); list.add("item", "z"); list.selection = 0;
+        box.selection = [0, 2]; box.selection = [0, 2]; box.selection = null;
+        tree.selection = node; node.expanded = true; node.expanded = true;
+        check.value = true; slider.value = 30;
+        told
+    "#);
+    assert_eq!(
+        out,
+        norm(json!([
+            "list b",
+            "list c",
+            "list null",
+            "list a",
+            "list null",
+            "list z",
+            "box 2",
+            "box 0",
+            "tree",
+            "open n"
+        ]))
+    );
+}
+
 #[test]
 fn creates_comps_and_layers_like_ae() {
     let mut fx = Fx::new();

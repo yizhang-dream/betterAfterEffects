@@ -243,7 +243,7 @@ impl Source {
                 u32::from(hardware),
             )?;
             attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
-            let reader: IMFSourceReader = platform.open_url(&CLSID_MFSourceReader, path, &attrs)?;
+            let reader = platform.open_reader(path, &attrs)?;
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
             reader.SetStreamSelection(VIDEO, true)?;
             let native = reader.GetNativeMediaType(VIDEO, 0)?;
