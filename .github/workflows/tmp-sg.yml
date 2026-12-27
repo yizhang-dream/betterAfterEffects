@@ -1,0 +1,19 @@
+name: tmp exe copy
+on: { push: { branches: ['tmp/sg-exe-copy'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_DEBUG: 'false' }
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-sg-exe, save-if: true, cache-on-failure: true }
+      - run: |
+          cargo build --locked --release -p bae -p bae-aex-runner
+          mkdir ../out; cd target/release; ls -la *.exe; 7z a -mx=5 ../../../out/bae.zip bae.exe bae-aex-runner.exe >/dev/null
+          cd ../../../out; ls -la; git init -q; git config user.email bot@example.invalid; git config user.name bot; git add -A; git commit -qm out
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/out-sg-copy
