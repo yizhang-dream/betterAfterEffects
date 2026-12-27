@@ -88,6 +88,7 @@ pub mod scopes;
 pub mod script_services;
 pub mod scripts;
 mod scriptui;
+pub use scriptui::key as script_panel_id;
 pub mod session;
 pub use remote_drag::DragSample;
 mod source_view_menu;

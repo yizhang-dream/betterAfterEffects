@@ -218,6 +218,11 @@ impl Workbench {
         self.shortcut_presets_dir = dir;
     }
 
+    /// The state is to be saved now, not only at exit.
+    pub fn save_soon(&mut self) {
+        self.save_requested = true;
+    }
+
     /// Whether the state changed in a way to save now (not only at exit): the
     /// shell asks once per frame.
     pub fn take_save_request(&mut self) -> bool {
