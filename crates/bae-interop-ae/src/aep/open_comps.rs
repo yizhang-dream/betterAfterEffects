@@ -100,7 +100,9 @@ pub fn open_comps(file: &[u8]) -> OpenComps {
                 let timeline = timeline.and_then(|c| c.child(b"seq "));
                 let place = timeline.and_then(|c| Fields(c.data).u32(PLACE));
                 let last = of(b"ftts").and_then(|f| f.u32(0)).unwrap_or(0);
-                let now = item.child(b"cdta").and_then(|c| Fields(c.data).ratio(20, 24));
+                let now = item
+                    .child(b"cdta")
+                    .and_then(|c| Fields(c.data).ratio(20, 24));
                 found.push((place.unwrap_or(0), last, id, now.unwrap_or(0.)));
             }
         }
@@ -131,7 +133,9 @@ pub fn with_open_comps(file: &[u8], open: &OpenComps) -> Option<Vec<u8>> {
     for chunk in Raw(whole) {
         match chunk.tag {
             b"LIST" if chunk.data.starts_with(b"Fold") => {
-                list(&mut out, b"Fold", |out| folder(&chunk.data[4..], open, out, 0));
+                list(&mut out, b"Fold", |out| {
+                    folder(&chunk.data[4..], open, out, 0)
+                });
             }
             b"fcid" => leaf(&mut out, b"fcid", &open.active.unwrap_or(0).to_be_bytes()),
             _ => out.extend_from_slice(chunk.whole),
@@ -279,7 +283,12 @@ fn views(had: &[RawChunk<'_>], id: u32, open: &OpenComps, out: &mut Vec<u8>) {
     leaf(out, b"ftts", of(b"ftts").map_or(&[0; 4], |c| c.data));
     leaf(out, b"foac", &[u8::from(place.is_some())]);
     if let Some(place) = place {
-        panel(out, [b"fots", b"fott", b"fovc", b"fovi"], "AE Timeline", place);
+        panel(
+            out,
+            [b"fots", b"fott", b"fovc", b"fovi"],
+            "AE Timeline",
+            place,
+        );
     }
     leaf(out, b"fiac", &[u8::from(front)]);
     if front {
