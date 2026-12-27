@@ -50,7 +50,7 @@ dialog ai.offset_path "Offset Path" "偏移路径" runs=art.offset_path preview 
 | `list high=` | 表头加行。里面一栏写一行：`- name "Name" "名称" wide=80`，没写宽度的分剩下的；写了 `icon=` 的，那一栏的开关开着时画这个图标（眼睛、锁），没写就画勾；栏名都写 `bare` 就没有表头。`high=0`（或不写）：在面板里一直占到底，给后面几行留地方，在对话框里是 160。行由代码给，见下面 |
 | `own high=` | 表里写不了的（预览、曲线），由各包自己画；没画之前是一块写着名字的灰 |
 
-**数值框里的按键**：一个文件里单写一行 `keys illustrator`，这一套表的数值框就按 Illustrator 来：Esc 和回车一样算数，Shift 加上下键走到下一个整十，鼠标滚轮放在数上也能改。不写就照 After Effects：Esc 是不改了，Shift 加上下键是加减十。
+**数值框里的按键**：一个文件里单写一行 `keys illustrator`，这一套表的数值框就按 Illustrator 来：Esc 和回车一样算数，Tab 只在这个窗口的数里转，到最后一个再回第一个（次序不是画的次序时，给每个数写 `tab=1`、`tab=2` ……），Shift 加上下键走到下一个整十，鼠标滚轮放在数上也能改。不写就照 After Effects：Esc 是不改了，Shift 加上下键是加减十。
 
 谁都能加：`is=` 一开始的值；`wide=` 宽度；`deep=1` 往右缩一级（从属于上面那项）；`bare` 名字不画出来，只给读屏和悬停用；`when=joins:miter` 只在那时能用，否则变灰；几个值写成 `joins:miter|round`；`when=dashed` 那个开着时，`when=!dashed` 关着时。`shown=` 写法一样，不是那时就不画出来；菜单里的 `item` 也能写，菜单栏里的不能（那里的行一直都在，名字要变就在 `register` 里用 `label_when`）。
 

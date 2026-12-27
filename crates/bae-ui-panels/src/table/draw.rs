@@ -4,7 +4,7 @@ use bae_ui::a11y::Accessible as _;
 use bae_ui::color_picker::{self, ColorEdit};
 use bae_ui::i18n::tr;
 use bae_ui::theme::{self, color, metrics};
-use bae_ui::widgets::{self, HotNumber};
+use bae_ui::widgets::{self, HotNumber, NumberKeys};
 use bae_ui::{PanelContext, dialog, form, icons};
 use egui::{Align2, Color32, Id, PointerButton, Response, Sense, Ui, Vec2, WidgetType, vec2};
 
@@ -549,6 +549,10 @@ impl Draw<'_, '_> {
             .keys(self.window.keys)
             .live(n.live)
             .label(part.name.get());
+        let hot = match self.window.keys {
+            NumberKeys::Illustrator => hot.round(Id::new(self.window.id), n.turn),
+            NumberKeys::AfterEffects => hot,
+        };
         let field = ui.add(hot);
         going |= field.dragged_by(PointerButton::Primary);
         ends |= field.drag_stopped_by(PointerButton::Primary);

@@ -101,6 +101,7 @@ pub struct HotNumber<'a> {
     edit_now: bool,
     keys: NumberKeys,
     live: bool,
+    round: Option<(Id, u8)>,
 }
 
 impl<'a> HotNumber<'a> {
@@ -122,11 +123,19 @@ impl<'a> HotNumber<'a> {
             edit_now: false,
             keys: NumberKeys::default(),
             live: false,
+            round: None,
         }
     }
 
     pub fn keys(mut self, keys: NumberKeys) -> Self {
         self.keys = keys;
+        self
+    }
+
+    /// Tab stays among the numbers with this `id`, the lowest `turn` first, and goes from the last
+    /// to the first again.
+    pub fn round(mut self, id: Id, turn: u8) -> Self {
+        self.round = Some((id, turn));
         self
     }
 
@@ -241,15 +250,27 @@ struct HotState {
 #[derive(Clone, Default)]
 struct HotOrder {
     pass: u64,
-    now: Vec<(Id, egui::LayerId)>,
-    last: Vec<(Id, egui::LayerId)>,
+    now: Vec<HotPlace>,
+    last: Vec<HotPlace>,
+}
+
+#[derive(Clone, Copy)]
+struct HotPlace {
+    id: Id,
+    layer: egui::LayerId,
+    /// [`HotNumber::round`].
+    round: Option<(Id, u8)>,
 }
 
 const HOT_ORDER: &str = "bae.hot_order";
 /// The hot number Tab moved to: it opens for editing when drawn.
 const HOT_NEXT: &str = "bae.hot_next";
 
-fn register_hot(ui: &Ui, id: Id) {
+fn register_hot(ui: &Ui, id: Id, round: Option<(Id, u8)>) {
+    // (Tab goes past one that cannot be changed.)
+    if !ui.is_enabled() {
+        return;
+    }
     let pass = ui.ctx().cumulative_pass_nr();
     ui.data_mut(|d| {
         let o = d.get_temp_mut_or_default::<HotOrder>(Id::new(HOT_ORDER));
@@ -257,7 +278,8 @@ fn register_hot(ui: &Ui, id: Id) {
             o.last = std::mem::take(&mut o.now);
             o.pass = pass;
         }
-        o.now.push((id, ui.layer_id()));
+        let layer = ui.layer_id();
+        o.now.push(HotPlace { id, layer, round });
     });
 }
 
@@ -265,15 +287,32 @@ fn hot_neighbour(ui: &Ui, id: Id, back: bool) -> Option<Id> {
     ui.data(|d| {
         let o = d.get_temp::<HotOrder>(Id::new(HOT_ORDER))?;
         let layer = ui.layer_id();
-        let list = if o.last.iter().any(|x| x.0 == id) {
+        let list = if o.last.iter().any(|x| x.id == id) {
             &o.last
         } else {
             &o.now
         };
-        let same: Vec<Id> = list.iter().filter(|x| x.1 == layer).map(|x| x.0).collect();
-        let i = same.iter().position(|x| *x == id)?;
-        let j = if back { i.checked_sub(1)? } else { i + 1 };
-        same.get(j).copied()
+        let own = list.iter().find(|x| x.id == id)?.round;
+        let among = |x: &&HotPlace| match (own, x.round) {
+            (Some((own, _)), Some((other, _))) => own == other,
+            (None, _) => true,
+            _ => false,
+        };
+        let same = list.iter().filter(|x| x.layer == layer).filter(among);
+        let mut same: Vec<&HotPlace> = same.collect();
+        if own.is_some() {
+            // (Those without a turn are the last.)
+            same.sort_by_key(|x| x.round.map(|(_, turn)| turn.wrapping_sub(1)));
+        }
+        let i = same.iter().position(|x| x.id == id)?;
+        let (last, round) = (same.len() - 1, own.is_some());
+        let next = match (back, i) {
+            (true, 0) if round => last,
+            (true, i) => i.checked_sub(1)?,
+            (false, i) if i == last && round => 0,
+            (false, i) => i + 1,
+        };
+        Some(same.get(next)?.id)
     })
 }
 
@@ -301,7 +340,7 @@ impl Widget for HotNumber<'_> {
                 self.format(*self.value)
             };
             let height = ui.spacing().interact_size.y;
-            register_hot(ui, id);
+            register_hot(ui, id, self.round);
             if self.edit_now && state.editing.is_none() {
                 state.editing = Some(text.clone());
                 state.focus = true;
@@ -1860,6 +1899,41 @@ mod tests {
         ] {
             assert_eq!(run(Illustrator, from, &far(key)), to);
         }
+    }
+
+    /// AI-TRANSFORM-027, 039 to 043: Tab goes by turns, past what is grey, and round.
+    #[test]
+    fn tab_goes_round_by_turns() {
+        // (X and W beside each other, Y and H under them.)
+        let mut h = egui_kittest::Harness::new_ui_state(
+            |ui, (all, edit): &mut ([f64; 5], bool)| {
+                let turns = [1, 3, 2, 4, 5];
+                for (i, (value, turn)) in all.iter_mut().zip(turns).enumerate() {
+                    let edit = i == 0 && std::mem::take(edit);
+                    let number = HotNumber::new(value).round(Id::new("panel"), turn);
+                    ui.add_enabled(i != 4, number.edit_now(edit));
+                }
+            },
+            ([0.0; 5], true),
+        );
+        h.run();
+        for text in ["1", "2", "3", "4", "5"] {
+            h.event(egui::Event::Text(text.into()));
+            h.run();
+            h.key_press(Key::Tab);
+            h.run();
+            h.run();
+        }
+        // (The fifth is the first again.)
+        assert_eq!(h.state().0, [5.0, 3.0, 2.0, 4.0, 0.0]);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+        h.run();
+        h.run();
+        h.event(egui::Event::Text("6".into()));
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        assert_eq!(h.state().0, [6.0, 3.0, 2.0, 4.0, 0.0]);
     }
 
     #[test]

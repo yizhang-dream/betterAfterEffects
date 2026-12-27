@@ -361,6 +361,7 @@ fn part(line: &Line, inside: &[Line], drawn: &Drawings) -> At<Part> {
                 unit: line.take("in").unwrap_or_default(),
                 slider: line.flag("slider"),
                 live: line.flag("live"),
+                turn: line.number("tab").map_err(at)?.unwrap_or(0.0) as u8,
             })
         }
         other => return Err(at(format!("there is no `{other}`"))),

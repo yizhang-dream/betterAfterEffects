@@ -207,6 +207,8 @@ pub struct Number {
     pub slider: bool,
     /// What is typed is seen at once, before it is entered.
     pub live: bool,
+    /// When it is its turn with Tab, where that is not as they are drawn.
+    pub turn: u8,
 }
 
 /// A control with this id is, or is not, on or this choice.
