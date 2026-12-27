@@ -126,6 +126,10 @@ pub struct StageEvent {
     /// What the step's author should be told (local transactions, undo and redo).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<EditNote>,
+    /// The step it is, to undo ([`crate::Stage::undo_step`]); of one's own here
+    /// that changes something.
+    #[serde(skip)]
+    pub step: Option<u64>,
 }
 
 impl StageEvent {

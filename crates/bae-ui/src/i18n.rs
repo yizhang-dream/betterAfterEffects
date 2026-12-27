@@ -227,7 +227,27 @@ const ZH: &[(&str, &str)] = &[
     ("Collaborator", "协作者"),
     ("You", "你"),
     ("No history.", "没有历史记录。"),
-    ("Only My Changes", "只显示我的更改"),
+    ("Everyone", "所有人"),
+    ("Turn Off", "关掉"),
+    ("Turn On", "打开"),
+    (
+        "Show, render and export the project as if the agent had done nothing, until it is turned on again",
+        "显示、渲染、导出都当作 Agent 什么也没做，直到再打开",
+    ),
+    ("Show what the agent did again", "重新显示 Agent 做的"),
+    (
+        "Take away everything in the agent’s sublayer. Undo brings it back.",
+        "去掉 Agent 那一层里的全部内容。可以撤消。",
+    ),
+    (
+        "Make everything in the agent’s sublayer yours",
+        "Agent 那一层里的全部内容并进你的，算你的",
+    ),
+    ("Undo This Step", "撤消这一步"),
+    (
+        "Take back this step alone. What was changed since stays; Undo gives it back.",
+        "只撤消这一步。后来又改过的地方留着；按撤消可以再要回来。",
+    ),
     ("Remote change", "远程更改"),
     ("Layer stack change", "工程层更改"),
     ("Change", "更改"),

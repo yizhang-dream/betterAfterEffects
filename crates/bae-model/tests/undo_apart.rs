@@ -933,8 +933,8 @@ fn an_undone_step_might_never_have_been() {
                         .collect();
                     if let Some(&at) = agents.get(rng.below(agents.len().max(1))) {
                         let id = steps[at].id;
-                        assert!(stage.undo_step(&who[1], &who[2], id).is_some());
-                        assert!(stage.undo_step(&who[1], &who[2], id).is_none());
+                        assert!(stage.undo_step(&who[1], "Take Back", &who[2], id).is_some());
+                        assert!(stage.undo_step(&who[1], "Take Back", &who[2], id).is_none());
                         steps[at].live = false;
                         steps[at].who = 3;
                         steps.push(Step {
@@ -1012,17 +1012,19 @@ fn a_step_taken_out_is_a_step_of_who_took_it() {
     let step = two.stages[0].undo_steps(&b).last().unwrap();
     two.run(1, "attr.set", set("rotation", 1.0));
     two.run(0, "attr.set", set("x", 1.0));
-    let event = two.stages[0].undo_step(&a, &b, step).unwrap();
+    let event = two.stages[0].undo_step(&a, "Take Back", &b, step).unwrap();
     assert_eq!(event.author.as_ref(), Some(&a));
     assert_eq!(two.number("/c/one", "opacity"), None);
     assert_eq!(two.number("/c/one", "rotation"), Some(1.0));
-    assert_eq!(two.stages[0].undo_label(&a), Some("Set Value"));
+    assert_eq!(two.stages[0].undo_label(&a), Some("Take Back"));
     assert!(!two.stages[0].can_redo(&b));
     two.undo(0);
     assert_eq!(two.number("/c/one", "opacity"), Some(1.0));
     assert_eq!(two.number("/c/one", "x"), Some(1.0));
     // It is the agent's again, where it was among its steps.
-    assert_eq!(two.stages[0].undo_steps(&b).next(), Some(step));
+    let steps: Vec<_> = two.stages[0].steps_by(&b).collect();
+    assert_eq!(steps[0], (step, "Set Value"));
+    assert_eq!(steps.len(), 2);
     two.redo(0);
     assert_eq!(two.number("/c/one", "opacity"), None);
     two.undo(0);

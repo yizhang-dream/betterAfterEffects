@@ -26,7 +26,7 @@ impl Reads {
         // A disabled layer can still be a parent, matte, light source or
         // effect input, including for a layer that only shows later.
         let mut referenced = HashSet::new();
-        for l in stage.sublayers() {
+        for l in stage.shown_sublayers() {
             for p in l.paths() {
                 let Some(spec) = l.spec(p) else {
                     continue;

@@ -1139,6 +1139,28 @@ impl Document {
                 self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
                 changed
             }
+            ids::UNDO_STEP => {
+                let author = inv.params["author"].as_str();
+                let author = author.and_then(|a| AuthorId::new(a).ok());
+                let step = author.as_ref().zip(inv.params["step"].as_u64());
+                let done = step.and_then(|(author, step)| {
+                    let (_, what) = stage.steps_by(author).find(|(n, _)| *n == step)?;
+                    let name = author.as_str().trim_start_matches("agent:");
+                    let text = bae_sync::activity::UNDO_ONE_LABEL;
+                    let text = format!("{text}“{name}: {}”", tr(what));
+                    label(Some(&shown_label(&text)));
+                    stage.undo_step(&self.author, &text, author, step)
+                });
+                let changed = done.is_some();
+                self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
+                changed
+            }
+            ids::HIDE_SUBLAYER => {
+                let sublayer = inv.params["sublayer"].as_str();
+                let sublayer = sublayer.and_then(|id| SublayerId::new(id).ok());
+                let hide = inv.params["hide"].as_bool().unwrap_or(true);
+                sublayer.is_some_and(|id| stage.hide_sublayer(&id, hide).is_some())
+            }
             ids::REVERT_PREVIEW => stage.end_preview().is_some(),
             id => {
                 let Some(cmd) = command else {
@@ -3588,7 +3610,7 @@ const PREPARED_VERSIONS: usize = 3;
 pub type LineReader = Box<dyn FnOnce() -> Result<Stage, bae_sync::SyncError> + Send>;
 
 fn is_undo(id: &str) -> bool {
-    id == ids::UNDO || id == ids::REDO
+    id == ids::UNDO || id == ids::REDO || id == ids::UNDO_STEP
 }
 
 /// A copy of the project's data ([`Document::copy_job`]), to be written on

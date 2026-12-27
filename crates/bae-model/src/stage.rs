@@ -95,6 +95,7 @@ impl Seen {
 #[derive(Clone, Debug)]
 struct StepOf {
     author: AuthorId,
+    label: String,
     at: u64,
     group: Option<UndoGroup>,
 }
@@ -179,6 +180,10 @@ pub struct Stage {
     pub(crate) sublayers: FxHashMap<SublayerId, Sublayer>,
     /// Strongest first.
     pub(crate) stack: Vec<SublayerId>,
+    /// Agents' proposals the user does not want to see now
+    /// ([`Stage::hide_sublayer`]), and the stack without them.
+    hidden: FxHashSet<SublayerId>,
+    pub(crate) shown: Vec<SublayerId>,
     /// Other projects that cross-project references resolve against, by the
     /// `Reference::project` key.
     pub(crate) externals: FxHashMap<String, Stage>,
@@ -277,6 +282,7 @@ impl Stage {
             .iter()
             .map(|(k, v)| (k.clone(), v.reader(aside)))
             .collect();
+        let hidden = self.hidden.clone();
         Box::new(move || {
             let mut stage = Self::from_sublayers(
                 layers
@@ -287,6 +293,8 @@ impl Stage {
             for (name, read) in linked {
                 stage.externals.insert(name, read()?);
             }
+            stage.hidden = hidden;
+            stage.restack();
             Ok(stage)
         })
     }
@@ -324,7 +332,8 @@ impl Stage {
     /// prims are shared ([`Sublayer::mirror`]), nothing is decoded, and edits
     /// here go on meanwhile.
     pub fn reading_copy(&self) -> Self {
-        let layers = self.sublayers().map(|l| Sublayer::from_mirror(l.mirror()));
+        let layers = self.shown_sublayers();
+        let layers = layers.map(|l| Sublayer::from_mirror(l.mirror()));
         let mut copy = Self::from_sublayers(layers.collect()).expect("they are a stage's");
         let attached = self.externals.iter();
         copy.externals = attached
@@ -356,6 +365,8 @@ impl Stage {
             changes: OnceLock::new(),
             revision: NEXT_REVISION.fetch_add(1, Ordering::Relaxed),
             sublayers: map,
+            shown: stack.clone(),
+            hidden: FxHashSet::default(),
             stack,
             edit_target,
             undo: FxHashMap::default(),
@@ -452,6 +463,44 @@ impl Stage {
         self.stack.iter().map(|id| &self.sublayers[id])
     }
 
+    /// [`Self::sublayers`] without those that are hidden: what the project is
+    /// composed of.
+    pub fn shown_sublayers(&self) -> impl Iterator<Item = &Sublayer> {
+        self.shown.iter().map(|id| &self.sublayers[id])
+    }
+
+    /// Whether the user has turned the sublayer off ([`Self::hide_sublayer`]).
+    pub fn is_hidden(&self, id: &SublayerId) -> bool {
+        self.hidden.contains(id)
+    }
+
+    /// Composes the project without an agent's proposal, or with it again: what
+    /// is seen, rendered and exported. Of this session on this computer; it is
+    /// saved and sent as ever. `None`: it is so, or no proposal.
+    pub fn hide_sublayer(&mut self, id: &SublayerId, hide: bool) -> Option<StageEvent> {
+        if !id.is_agent_proposal() || !self.sublayers.contains_key(id) {
+            return None;
+        }
+        let was = match hide {
+            true => !self.hidden.insert(id.clone()),
+            false => !self.hidden.remove(id),
+        };
+        if was {
+            return None;
+        }
+        self.end_preview();
+        self.restack();
+        Some(self.stack_event(id.clone()))
+    }
+
+    /// The stack or what is hidden changed.
+    fn restack(&mut self) {
+        let (stack, hidden) = (&self.stack, &mut self.hidden);
+        hidden.retain(|id| stack.contains(id));
+        let shown = stack.iter().filter(|id| !hidden.contains(*id));
+        self.shown = shown.cloned().collect();
+    }
+
     pub fn edit_target(&self) -> &SublayerId {
         &self.edit_target
     }
@@ -497,6 +546,7 @@ impl Stage {
         }
         self.sublayers.insert(id.clone(), sublayer);
         self.stack.insert(index.min(self.stack.len()), id.clone());
+        self.restack();
         Ok(self.stack_event(id))
     }
 
@@ -511,6 +561,7 @@ impl Stage {
         if &self.edit_target == id {
             self.edit_target = self.stack.last().expect("non-empty").clone();
         }
+        self.restack();
         let layer = self.sublayers.remove(id).expect("in stack");
         Ok((layer, self.stack_event(id.clone())))
     }
@@ -521,6 +572,7 @@ impl Stage {
         self.check_in_stack(id)?;
         self.stack.retain(|s| s != id);
         self.stack.insert(index.min(self.stack.len()), id.clone());
+        self.restack();
         Ok(self.stack_event(id.clone()))
     }
 
@@ -541,6 +593,7 @@ impl Stage {
                 path: PrimPath::root(),
             }],
             notes: Vec::new(),
+            step: None,
         };
         self.publish(event)
     }
@@ -691,6 +744,7 @@ impl Stage {
             sublayers: touched,
             changes,
             notes: Vec::new(),
+            step: None,
         }))
     }
 
@@ -812,6 +866,7 @@ impl Stage {
                         sublayers: touched,
                         changes,
                         notes: Vec::new(),
+                        step: None,
                     });
                     return Ok((r, event));
                 }
@@ -983,12 +1038,15 @@ impl Stage {
                 self.redo.remove(author);
             }
         }
+        let step = self.undo.get(author).and_then(|steps| steps.back());
+        let step = step.filter(|_| origin != EventOrigin::Undo).map(|s| s.at);
         self.publish(StageEvent {
             origin,
             author: Some(author.clone()),
             sublayers: touched,
             changes,
             notes: done.notes,
+            step,
         })
     }
 
@@ -1066,7 +1124,10 @@ impl Stage {
         match entry.of.clone() {
             // They took back a step of somebody else.
             Some(of) if undo => Some(self.give_back_step(author, entry, of)),
-            Some(of) => self.take_step(author, &of.author, of.at, EventOrigin::Redo),
+            Some(of) => {
+                let by = (author, &*entry.label);
+                self.take_step(by, &of.author, of.at, EventOrigin::Redo)
+            }
             None => {
                 let origin = match undo {
                     true => EventOrigin::Undo,
@@ -1092,23 +1153,41 @@ impl Stage {
     /// The steps of `author` that can be undone, the oldest first, by the number
     /// [`Stage::undo_step`] takes.
     pub fn undo_steps(&self, author: &AuthorId) -> impl Iterator<Item = u64> {
+        self.steps_by(author).map(|(step, _)| step)
+    }
+
+    /// [`Self::undo_steps`] with their labels.
+    pub fn steps_by(&self, author: &AuthorId) -> impl Iterator<Item = (u64, &str)> {
         let steps = self.undo.get(author).into_iter().flatten();
-        steps.map(|step| step.at)
+        steps.map(|step| (step.at, step.label.as_str()))
+    }
+
+    /// Who has steps to undo here.
+    pub fn with_steps(&self) -> impl Iterator<Item = &AuthorId> {
+        let steps = self.undo.iter().filter(|(_, steps)| !steps.is_empty());
+        steps.map(|(author, _)| author)
     }
 
     /// Takes back one step of `author`, not necessarily the last: what of it
     /// nobody, `author` neither, has changed since ([`Stage::undo`]). It is a step
-    /// of `by`, who clicked: their undo gives it back; `author` cannot redo it.
-    pub fn undo_step(&mut self, by: &AuthorId, author: &AuthorId, step: u64) -> Option<StageEvent> {
+    /// of `by`, who clicked, called `label`: their undo gives it back; `author`
+    /// cannot redo it.
+    pub fn undo_step(
+        &mut self,
+        by: &AuthorId,
+        label: &str,
+        author: &AuthorId,
+        step: u64,
+    ) -> Option<StageEvent> {
         self.end_preview();
-        let event = self.take_step(by, author, step, EventOrigin::Undo)?;
+        let event = self.take_step((by, label), author, step, EventOrigin::Undo)?;
         self.redo.remove(by);
         Some(event)
     }
 
     fn take_step(
         &mut self,
-        by: &AuthorId,
+        (by, label): (&AuthorId, &str),
         author: &AuthorId,
         step: u64,
         origin: EventOrigin,
@@ -1119,12 +1198,13 @@ impl Stage {
         let done = self.revert(author, entry.edits, &entry.left, Some(&entry.seen));
         let of = StepOf {
             author: author.clone(),
+            label: entry.label,
             at: step,
             group: entry.group,
         };
         Some(self.finish(Ending {
             author: by,
-            label: &entry.label,
+            label,
             origin,
             group: None,
             rest: entry.left,
@@ -1139,7 +1219,7 @@ impl Stage {
         let mut done = self.revert(&of.author, entry.edits, &entry.left, Some(&entry.seen));
         let back = std::mem::take(&mut done.back).into_iter().rev();
         let step = UndoEntry {
-            label: entry.label.clone(),
+            label: of.label.clone(),
             edits: back.chain(entry.left).collect(),
             left: std::mem::take(&mut done.left),
             group: of.group,
@@ -1597,6 +1677,7 @@ impl Stage {
                 sublayers,
                 changes,
                 notes: Vec::new(),
+                step: None,
             })
         })
     }
@@ -1622,6 +1703,7 @@ impl Stage {
             sublayers: vec![sublayer.clone()],
             changes,
             notes: Vec::new(),
+            step: None,
         }))
     }
 
@@ -1642,6 +1724,7 @@ impl Stage {
             sublayers: vec![sublayer],
             changes,
             notes: Vec::new(),
+            step: None,
         }))
     }
 
@@ -1659,6 +1742,7 @@ impl Stage {
             sublayers: vec![sublayer.clone()],
             changes,
             notes: Vec::new(),
+            step: None,
         }))
     }
 }
@@ -1957,6 +2041,7 @@ impl Transaction<'_> {
             sublayers: Vec::new(),
             changes: self.changes[from..].to_vec(),
             notes: Vec::new(),
+            step: None,
         };
         if event
             .changes
@@ -2078,7 +2163,7 @@ impl Transaction<'_> {
         let Some(at) = stack.iter().position(|s| s == target) else {
             return Ok(());
         };
-        let deciding: Vec<SublayerId> = stack[..at]
+        let (hidden, deciding): (Vec<SublayerId>, _) = stack[..at]
             .iter()
             .filter(|id| {
                 self.stage
@@ -2088,7 +2173,12 @@ impl Transaction<'_> {
                     .is_some_and(|spec| spec.attrs.contains_key(attr))
             })
             .cloned()
-            .collect();
+            .partition(|id| self.stage.is_hidden(id));
+        let deciding: Vec<SublayerId> = deciding;
+        // What nobody sees now is not to come back over this.
+        for proposal in hidden.iter().filter(|id| self.may_write(id)) {
+            self.take_out(proposal, path, attr)?;
+        }
         let Some(strongest) = deciding.first().cloned() else {
             return Ok(());
         };
@@ -2120,16 +2210,7 @@ impl Transaction<'_> {
             },
         )?;
         for proposal in &deciding {
-            self.apply_to(
-                proposal,
-                Op::SetAttr {
-                    path: path.clone(),
-                    attr: attr.to_owned(),
-                    spec: None,
-                },
-            )?;
-            self.prune_empty_specs(proposal, path)?;
-            self.forget_cover(proposal, path, attr)?;
+            self.take_out(proposal, path, attr)?;
         }
         self.notes.push(EditNote::TakenOver {
             path: path.clone(),
@@ -2137,6 +2218,19 @@ impl Transaction<'_> {
             proposal: strongest,
         });
         Ok(())
+    }
+
+    /// `proposal` says nothing about `path`.`attr` any more.
+    fn take_out(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
+        let (at, name, spec) = (path.clone(), attr.to_owned(), None);
+        let clear = Op::SetAttr {
+            path: at,
+            attr: name,
+            spec,
+        };
+        self.apply_to(proposal, clear)?;
+        self.prune_empty_specs(proposal, path)?;
+        self.forget_cover(proposal, path, attr)
     }
 
     /// Clears `attr` of `path` in the edit target. For a person also what agents

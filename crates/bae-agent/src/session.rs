@@ -252,6 +252,12 @@ impl AgentSession {
             .collect();
 
         let target = self.ensure_target(ws)?;
+        if ws.project.stage.is_hidden(&target) {
+            return Err(AgentError::Denied(format!(
+                "the user has turned sublayer {target} off in BAE (Window > History), so your \
+                 edits would not show; ask them to turn it on"
+            )));
+        }
         let author = self.identity.author().clone();
         if let Some(app) = &ws.user {
             (app.label_next)(self.identity.name(), &label);

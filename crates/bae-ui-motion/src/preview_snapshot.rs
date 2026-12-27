@@ -33,7 +33,7 @@ impl PreviewSnapshot {
         Self {
             revision: stage.revision(),
             layers: stage
-                .sublayers()
+                .shown_sublayers()
                 .map(|layer| {
                     let doc = layer.doc();
                     Layer {

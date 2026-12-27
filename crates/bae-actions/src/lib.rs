@@ -66,6 +66,12 @@ pub mod ids {
     pub const UNDO: &str = "edit.undo";
     /// Redo the local author's last undone step (`Stage::redo`).
     pub const REDO: &str = "edit.redo";
+    /// Take back one step of an agent, `{"author", "step"}`
+    /// (`Stage::undo_step`): a step of the local author.
+    pub const UNDO_STEP: &str = "edit.undo_step";
+    /// Show the project without an agent's sublayer, or with it again:
+    /// `{"sublayer", "hide"}` (`Stage::hide_sublayer`).
+    pub const HIDE_SUBLAYER: &str = "edit.hide_sublayer";
     /// Take back a dialog's live preview (`Stage::end_preview`; commands run
     /// as one with the `live_preview` parameter).
     pub const REVERT_PREVIEW: &str = "edit.revert_preview";
