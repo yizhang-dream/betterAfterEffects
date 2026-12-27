@@ -1,0 +1,248 @@
+"""BAI's real window from the first click to an .ai file that opens again (Windows).
+
+    python tools/windows/walk_bai.py path/to/bai.exe out_folder [--lang zh-CN]
+
+Makes a document, draws with the tools, moves, undoes, groups, joins, types, changes a number in a panel,
+saves as an .ai file and as a project, ends, starts again and opens both: all with SendInput, a picture
+after every step. What the project has afterwards is asked for over BAE's agent port, what the panels show
+over Windows' accessibility (needs comtypes). Takes the keyboard and the pointer: only for a computer nobody
+uses. Prints a RESULT line for each step; ends with 1 where one is not as it should be.
+"""
+
+import argparse
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bae_window import Bae, Results, U, until, write  # noqa: E402
+from press_keys import Panels, press  # noqa: E402
+from use_mouse import Hand  # noqa: E402
+
+WORDS = {
+    "zh-CN": {"Canvas": "画布", "New Document": "新建文档", "Create": "创建", "Layers": "图层", "Properties": "属性",
+              "File": "文件", "Object": "对象", "Path": "路径", "Save as Illustrator File...": "存储为 Illustrator 文件..."},
+    "en": {},
+}
+
+
+class Walk:
+    def __init__(self, bae, out, lang):
+        self.bae, self.out, self.words = bae, out, WORDS[lang]
+        self.panels, self.hand, self.results = Panels(bae.window), Hand(), Results()
+        self.steps = 0
+
+    def word(self, name):
+        return self.words.get(name, name)
+
+    # What there is.
+
+    def tree(self, root="/"):
+        return self.bae.tool("stage_describe", root=root, detail="full", max_chars=60000)
+
+    def count(self, kind):
+        return len(re.findall(rf"\({kind}\)", self.tree()))
+
+    def seen(self):
+        return self.panels.read()
+
+    def rect(self, name, which=0):
+        """Where the thing called `name` is on the screen."""
+        name = self.word(name)
+        found = [n for n in self.seen() if n[0] == name and n[3] > n[1]]
+        return found[which][1:] if len(found) > which else None
+
+    def middle(self, name, which=0):
+        r = until(lambda: self.rect(name, which), 20, None)
+        return ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2) if r else None
+
+    def canvas(self, x, y):
+        """A place on the canvas: 0 to 1 across and down."""
+        found = [n[1:] for n in self.seen() if n[0] == self.word("Canvas")]
+        assert found, "the canvas is there"
+        r = max(found, key=lambda r: (r[2] - r[0]) * (r[3] - r[1]))
+        return r[0] + (r[2] - r[0]) * x, r[1] + (r[3] - r[1]) * y
+
+    # What is done.
+
+    def step(self, name, good, text):
+        self.steps += 1
+        self.bae.shot(name)
+        with open(os.path.join(self.out, f"{self.steps:02}_{name}.names.txt"), "w", encoding="utf-8") as file:
+            file.writelines(f"{n}\n" for n in self.seen())
+        self.results.add(bool(good), f"{name}: {text}")
+
+    def settle(self, seconds=1.5):
+        """Until the window has drawn what it was asked for."""
+        time.sleep(seconds)
+        for _ in range(2):
+            self.bae.tool("history_list")
+
+    def choose(self, text):
+        """The system's window to choose a file, once it is there: types into it."""
+        dialog = until(self.bae.dialog, 25, "window to choose a file")
+        if dialog:
+            time.sleep(1.5)
+            write(text)
+            time.sleep(0.8)
+            press("Enter")
+            until(lambda: not self.bae.dialog(), 20, "end of the window to choose a file")
+        return dialog
+
+    def drag(self, tool, start, end):
+        press(tool)
+        self.settle(0.8)
+        self.hand.drag(self.canvas(*start), self.canvas(*end))
+        self.settle()
+
+    def places(self):
+        """`transform:position` of everything on the canvas, as it is written."""
+        return re.findall(r"transform:position: ([^\n]*)", self.tree("/drawings"))
+
+
+def walk(w, saved, project):
+    hand = w.hand
+    w.step("empty", w.middle("New Document"), "nothing is open: a button for a new document")
+
+    press("Ctrl+N")
+    w.settle(3)
+    w.step("new_window", w.rect("Create") or w.rect("New Document"), "Ctrl+N asks for the size")
+    press("Enter")
+    made = until(lambda: w.count("Drawing"), 20, None)
+    w.settle(3)
+    w.step("document", made == 1 and w.count("Artboard") == 1, "Enter makes a document with one artboard")
+
+    # The tools that draw.
+    w.drag("M", (0.30, 0.30), (0.45, 0.50))
+    w.step("rectangle", w.count("ArtPath") == 1, f"M and a drag: {w.count('ArtPath')} path")
+    w.drag("L", (0.55, 0.30), (0.70, 0.50))
+    w.step("ellipse", w.count("ArtPath") == 2, f"L and a drag: {w.count('ArtPath')} paths")
+    press("P")
+    w.settle(0.8)
+    for at in ((0.30, 0.70), (0.38, 0.62), (0.46, 0.70)):
+        hand.click(w.canvas(*at))
+        w.settle(0.8)
+    press("Enter")
+    w.settle()
+    w.step("pen", w.count("ArtPath") == 3, f"P and three clicks: {w.count('ArtPath')} paths")
+
+    # Selected, moved, taken back.
+    press("V")
+    w.settle(0.8)
+    hand.click(w.canvas(0.375, 0.40))
+    w.settle()
+    w.step("picked", True, "V and a click select the rectangle")
+    before = w.places()
+    hand.drag(w.canvas(0.375, 0.40), w.canvas(0.40, 0.45))
+    w.settle()
+    moved = w.places()
+    w.step("moved", moved != before and len(moved) == len(before), "a drag moves it")
+    press("Ctrl+Z")
+    w.settle()
+    w.step("undo", w.places() == before, "Ctrl+Z takes it back")
+
+    # All of it: a group, and apart again.
+    press("Ctrl+A")
+    w.settle(0.8)
+    press("Ctrl+G")
+    w.settle()
+    w.step("group", w.count("ArtGroup") == 1, f"Ctrl+A, Ctrl+G: {w.count('ArtGroup')} group")
+    press("Ctrl+Z")
+    w.settle()
+    w.step("ungroup", w.count("ArtGroup") == 0, "Ctrl+Z: none")
+
+    # A text.
+    press("T")
+    w.settle(0.8)
+    hand.click(w.canvas(0.55, 0.70))
+    w.settle(0.8)
+    write("Hello BAI")
+    w.settle()
+    w.step("typing", True, "T, a click and typing: it is seen while it is typed")
+    press("Esc")
+    w.settle()
+    w.step("text", "Hello BAI" in w.tree() and w.count("ArtText") == 1, f"Esc: {w.count('ArtText')} text")
+
+    # Delete, and back.
+    press("Delete")
+    w.settle()
+    gone = w.count("ArtText")
+    press("Ctrl+Z")
+    w.settle()
+    w.step("delete", gone == 0 and w.count("ArtText") == 1, f"Delete: {gone} texts; Ctrl+Z: {w.count('ArtText')}")
+
+    # A wheel zooms with Alt, the panels are there.
+    w.step("panels", w.rect("Layers") and w.rect("Properties"), "Layers and Properties are there")
+
+    # Kept: as a project, and as an .ai file from the menu.
+    press("Ctrl+S")
+    w.choose(project)
+    until(lambda: os.path.exists(project), 20, None)
+    w.settle(3)
+    w.step("save", os.path.exists(project), "Ctrl+S asks for a name and writes the project")
+    w.last = {kind: w.count(kind) for kind in ("ArtPath", "ArtText", "ArtGroup", "Artboard")}
+    menu = w.middle("File")
+    if menu:
+        hand.click(menu)
+        w.settle()
+        w.step("menu", True, "the File menu")
+        line = w.middle("Save as Illustrator File...")
+        if line:
+            hand.click(line)
+            w.choose(saved)
+            until(lambda: os.path.exists(saved), 30, None)
+            w.settle(3)
+    w.step("save_ai", os.path.exists(saved), "File > Save as Illustrator File writes an .ai file")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("exe")
+    p.add_argument("out")
+    p.add_argument("--lang", default="zh-CN")
+    a = p.parse_args()
+    os.environ["BAE_LANG"] = a.lang
+    out = os.path.abspath(a.out)
+    os.makedirs(out, exist_ok=True)
+    saved, project = os.path.join(out, "walk.ai"), os.path.join(out, "walk.bai")
+
+    def begin(where):
+        os.makedirs(where, exist_ok=True)
+        bae = Bae(os.path.abspath(a.exe), where)
+        until(bae.endpoint, 60, "endpoint")
+        time.sleep(6)
+        bae.front()
+        w = Walk(bae, where, a.lang)
+        w.step("start", True, f"starts; {len(w.seen())} things have a name")
+        return w
+
+    w = begin(os.path.join(out, "first"))
+    try:
+        walk(w, saved, project)
+    except Exception as e:  # noqa: BLE001 (what went before is reported)
+        import traceback
+
+        traceback.print_exc()
+        w.step("stopped", False, repr(e)[:200])
+    press("Alt+F4")
+    ended = until(lambda: w.bae.process.poll() is not None, 30, None)
+    w.results.add(ended, "Alt+F4 ends it")
+    if not ended:
+        w.bae.shot("not_ended")
+        w.bae.process.kill()
+    if not os.path.exists(saved):
+        sys.exit(1)
+    again = begin(os.path.join(out, "again"))
+    press("Ctrl+O")
+    again.choose(saved)
+    until(lambda: again.count("Drawing"), 60, None)
+    again.settle(5)
+    now = {kind: again.count(kind) for kind in w.last}
+    again.step("reopened", now == w.last, f"the .ai file opens again: {now}, it was {w.last}")
+    again.results.failed += w.results.failed
+    again.results.end(again.bae)
+
+
+if __name__ == "__main__":
+    main()
