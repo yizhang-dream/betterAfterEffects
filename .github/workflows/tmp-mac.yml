@@ -1,0 +1,22 @@
+name: tmp mac panels
+on: { push: { branches: ['tmp/mac-panels-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  run:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: aarch64-apple-darwin-build, cache-all-crates: true, save-if: false }
+      - shell: bash
+        run: |
+          bash -c 'bash tmpc/run.sh' > ../all.txt 2>&1 || echo "ENDED $?" >> ../all.txt
+      - if: always()
+        shell: bash
+        run: |
+          { grep -aE -A6 '^error|panicked|FAILED|test result|^warning: unused|left:|right:|DBG|ENDED' ../all.txt | cut -c1-420 | head -400; echo "-- end"; tail -5 ../all.txt | cut -c1-300; } > ../r.txt
+          git config user.name tmp; git config user.email tmp@users.noreply.github.com
+          o=$(git hash-object -w --no-filters ../r.txt); t=$(printf '100644 blob %s\tresult.txt\n' "$o" | git mktree); git push -q -f origin "$(git commit-tree "$t" -m result):refs/heads/tmp/result-mac-track"
