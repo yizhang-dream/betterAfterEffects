@@ -1,0 +1,23 @@
+name: tmp aep older
+on: { push: { branches: ['tmp/aep-older-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  run:
+    strategy: { fail-fast: false, matrix: { include: [ {part: wpkg, os: windows-latest} ] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: "tmp-aep-older-${{ matrix.part }}", save-if: true }
+      - run: mkdir -p out; bash .github/tmp-${{ matrix.part }}.sh > run.log 2>&1; echo "exit $?" >> run.log; tail -40 run.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "out-${{ matrix.part }}", path: out, retention-days: 2, if-no-files-found: ignore }
+      - if: always()
+        run: |
+          mkdir r && cp run.log r/ && cd r && git init -q && git add run.log && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm log
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" HEAD:refs/heads/tmp/aepout-snd-h1-${{ matrix.part }}
