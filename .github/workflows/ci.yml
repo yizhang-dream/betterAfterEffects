@@ -387,7 +387,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [paste_keys, press_keys, use_mouse, quiet_scripts, change_scale, own_folders]
+        test: [paste_keys, press_keys, use_mouse, quiet_scripts, change_scale, own_folders, h265]
     steps:
       - uses: actions/checkout@v4
 

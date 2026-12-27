@@ -1099,6 +1099,15 @@ impl Renderer {
         }
     }
 
+    /// Nothing drawn before is used where files are other ones now.
+    #[cfg(feature = "media")]
+    fn follow_footage(&mut self) {
+        if self.footage.outdated() {
+            self.frames.clear();
+            self.clear_layers();
+        }
+    }
+
     fn build_graph(
         &mut self,
         comp: &RenderComp,
@@ -1402,6 +1411,8 @@ impl Renderer {
         (self.pipelines).begin_frame(request.purpose == crate::RenderPurpose::Final);
         self.forget_stopped();
         self.follow_gpu_memory();
+        #[cfg(feature = "media")]
+        self.follow_footage();
         let lookup =
             (!matches!(plan, Plan::Layer(_)) && self.frames.stats().budget > 0).then(|| {
                 (

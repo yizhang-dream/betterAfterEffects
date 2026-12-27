@@ -128,6 +128,10 @@ def tap(at):
 
 
 def click(x, y, times=1):
+    # (From beside it: a pointer that is there already sends no move, and a window that
+    # lost it to another one does not know where the click is.)
+    U.SetCursorPos(int(x) - 4, int(y) - 2)
+    time.sleep(0.05)
     U.SetCursorPos(int(x), int(y))
     time.sleep(0.15)
     for _ in range(times):
@@ -163,13 +167,15 @@ def use_chinese(window):
 
 
 class Bae:
-    def __init__(self, exe, out, settings=None, log="info"):
-        """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes."""
+    def __init__(self, exe, out, settings=None, log="info", keep=None):
+        """`settings`: preferences that are not as they come (bae-prefs' keys); `log`: what BAE_LOG takes; `keep`:
+        the folder of settings of a BAE before, to go on with."""
         self.out, self.shots, self.session, self.n = out, 0, None, 0
         # Settings of its own: BAE is ended at once after a test, and would ask about the crash.
-        self.home = os.path.join(out, "home")
-        shutil.rmtree(self.home, ignore_errors=True)
-        os.makedirs(os.path.join(self.home, "config"))
+        self.home = keep or os.path.join(out, "home")
+        if not keep:
+            shutil.rmtree(self.home, ignore_errors=True)
+            os.makedirs(os.path.join(self.home, "config"))
         if settings:
             with open(os.path.join(self.home, "config", "preferences.json"), "w") as file:
                 json.dump({"kind": "bae-preferences", "version": 1, "data": settings}, file)
