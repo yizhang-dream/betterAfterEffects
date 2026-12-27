@@ -99,9 +99,7 @@ pub enum MediaError {
     #[error("This media requires the optional FFmpeg decoder component.")]
     DecoderComponentRequired,
     /// The system cannot decode the requested HEVC video.
-    #[error(
-        "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed."
-    )]
+    #[error("This H.265 (HEVC) video needs a decoder that this computer does not have.")]
     HevcDecoderUnavailable,
     /// The operation was cancelled (render queue).
     #[error("cancelled")]
@@ -118,6 +116,16 @@ pub enum MediaError {
 }
 
 impl MediaError {
+    /// Whether the decoder component ([`crate::component`]) would read it.
+    pub fn needs_component(&self) -> bool {
+        matches!(
+            self,
+            Self::HevcDecoderUnavailable
+                | Self::DecoderComponentRequired
+                | Self::UnsupportedH264422TenBit
+        )
+    }
+
     /// A [`MediaError::Decode`] for `path`.
     pub fn decode(path: &Path, message: impl fmt::Display) -> Self {
         MediaError::Decode {

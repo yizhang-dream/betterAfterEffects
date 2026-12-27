@@ -708,6 +708,57 @@ fn a_reloaded_file_is_read_again_by_every_renderer() {
     assert_eq!(pixel(&mut playback, 1), blue);
 }
 
+/// A file that cannot be read, and then it can (the decoder it needs was installed): a
+/// renderer nobody tells draws it from then on, the project as it was. That of the frames
+/// for agents had kept the colour bars.
+#[cfg(feature = "media")]
+#[test]
+fn a_file_that_can_be_read_later_is_drawn() {
+    let Some(gpu) = gpu() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("plate.png");
+    std::fs::write(&path, b"not a picture").unwrap();
+    let mut comp = RenderComp::new(p("/comps/main"), 2, 2);
+    comp.layers.push(RenderLayer::new(
+        p("/comps/main/layers/plate"),
+        LayerContent::Footage(bae_render::FootageRef {
+            asset: p("/assets/plate"),
+            name: "plate".into(),
+            psd_layer: None,
+            file_revision: 0,
+            file: Some(path.clone()),
+            size: Some([2, 2]),
+            alphabetical: false,
+            range: None,
+            source_time: Time::ZERO,
+            sequence: None,
+            blend: None,
+            pass: None,
+            proxy_of: None,
+            color: Default::default(),
+        }),
+    ));
+    let mut renderer = Renderer::new(gpu);
+    let draw = |r: &mut Renderer| {
+        let frame = r.render_frame(&comp, &RenderRequest::full()).unwrap();
+        let first = r.read_rgba8(&frame, OutputAlpha::Straight).unwrap().data[..4].to_vec();
+        (first, frame.warnings.is_empty())
+    };
+    let blue = [0, 0, 255, 255].to_vec();
+    let (bars, well) = draw(&mut renderer);
+    assert!(bars != blue && !well);
+    let picture = bae_gpu::transfer::ImageData {
+        width: 2,
+        height: 2,
+        format: bae_gpu::wgpu::TextureFormat::Rgba8Unorm,
+        bytes_per_row: 8,
+        data: blue.repeat(4),
+    };
+    bae_render::png_out::write_rgba8(&path, &picture).unwrap();
+    renderer.media_library().invalidate(&path);
+    assert_eq!(draw(&mut renderer), (blue, true));
+}
+
 /// A movie decodes at half size at Half resolution (each texel two layer
 /// pixels) and lands where it does at Full.
 #[cfg(all(feature = "media", any(target_vendor = "apple", windows)))]

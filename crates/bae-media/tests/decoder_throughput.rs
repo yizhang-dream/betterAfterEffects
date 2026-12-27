@@ -9,6 +9,19 @@ use std::{
     sync::{Arc, Barrier},
     time::{Duration, Instant},
 };
+
+/// Every format, or with `BAE_BENCH_FORMAT` only the one of that id: `ffmpeg` is the decoder BAE downloads,
+/// also where the system has one of its own.
+fn formats() -> MediaFormats {
+    let all = MediaFormats::builtin();
+    match std::env::var("BAE_BENCH_FORMAT") {
+        Ok(id) => {
+            MediaFormats::from_formats(all.iter().filter(|format| format.id() == id).cloned())
+        }
+        Err(_) => all,
+    }
+}
+
 #[test]
 #[ignore = "20 seconds of 4K decoding, needs BAE_BENCH_VIDEO and an idle GPU"]
 fn multistream() {
@@ -28,9 +41,7 @@ fn multistream() {
     let barrier = Arc::new(Barrier::new(n));
     let mut sources = Vec::new();
     for i in 0..n {
-        let mut src = MediaFormats::builtin()
-            .open(&path, &OpenOptions::default())
-            .unwrap();
+        let mut src = formats().open(&path, &OpenOptions::default()).unwrap();
         let v = src.info().video.as_ref().unwrap();
         let frames = v.frame_count.unwrap() as i64;
         assert!(frames > 3);
@@ -114,9 +125,7 @@ fn random_access() {
     bae_media::media_foundation::DecoderWarmUp
         .run(&ctx)
         .unwrap();
-    let mut source = MediaFormats::builtin()
-        .open(&path, &Default::default())
-        .unwrap();
+    let mut source = formats().open(&path, &Default::default()).unwrap();
     let wait = || {
         ctx.device()
             .poll(wgpu::PollType::wait_indefinitely())

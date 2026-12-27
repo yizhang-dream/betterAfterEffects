@@ -29,6 +29,8 @@ pub use trim::MfTrimmer;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use parking_lot::Mutex;
+
 use windows::Win32::Graphics::Direct3D11::{D3D11_TEXTURE2D_DESC, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 use windows::Win32::Media::MediaFoundation::*;
@@ -102,10 +104,19 @@ impl MediaFormat for MediaFoundationFormat {
         Ok(Box::new(Source::open(path)?))
     }
     fn open_for_library(&self, path: &Path) -> Result<Box<dyn MediaSource>, MediaError> {
-        Ok(Box::new(Source::open_headers(
-            path,
-            HARDWARE_DECODE.load(Ordering::Relaxed),
-        )?))
+        let hardware = HARDWARE_DECODE.load(Ordering::Relaxed);
+        let source = Source::open_headers(path, hardware)?;
+        // The headers of H.265 are read without a decoder for it. That there is none has to
+        // show now, while another one can still be taken (`MediaFormats::open_using`): at the
+        // first frame it is too late, and the picture never came. Once for each kind.
+        static DECODED: Mutex<Vec<(u8, u8)>> = Mutex::new(Vec::new());
+        if let Some(kind) = source.hevc
+            && !DECODED.lock().contains(&kind)
+        {
+            Source::open_with_hardware(path, hardware)?;
+            DECODED.lock().push(kind);
+        }
+        Ok(Box::new(source))
     }
 }
 
@@ -125,6 +136,8 @@ struct Source {
     /// decoder when it reports a new size.
     layout: YuvLayout,
     packed_422: bool,
+    /// Of H.265: how its colour is sampled and how many bits it has.
+    hevc: Option<(u8, u8)>,
     configured: bool,
     /// The decoder setup has been reported (after the first frame).
     reported: bool,
@@ -351,6 +364,8 @@ impl Source {
                     sub: crate::yuv::HALF,
                 },
                 packed_422: false,
+                hevc: (subtype == MFVideoFormat_HEVC)
+                    .then(|| hevc.unwrap_or((1, if ten_bit { 10 } else { 8 }))),
                 configured: false,
                 reported: false,
                 shared: None,
