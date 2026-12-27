@@ -73,6 +73,9 @@ def main():
     bad = [name for name in wanted if found.get(name) != wanted[name]]
     for name in bad:
         print(f"{name}\n  After Effects: {json.dumps(wanted[name], ensure_ascii=False)[:900]}\n  BAE:           {json.dumps(found.get(name), ensure_ascii=False)[:900]}")
+    with open(said.replace("checks", "times"), encoding="utf-8") as file:
+        times = sorted(json.load(file).items(), key=lambda one: -one[1])
+    print("the slowest:", ", ".join(f"{name} {ms} ms" for name, ms in times[:8]))
     print(f"RESULT {'BAD' if bad else 'ok '} {len(wanted) - len(bad)} of {len(wanted)} as in After Effects" + (f"; not: {', '.join(bad)}" if bad else ""))
     sys.exit(bool(bad))
 

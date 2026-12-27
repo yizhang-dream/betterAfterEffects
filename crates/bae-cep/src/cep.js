@@ -215,6 +215,10 @@
       p.queue.push([kind, data]);
     }
   };
+  // (node_more.js waits for it.)
+  window.__bae_cep.processClosed = function (pid, callback) {
+    listen(pid, "closed", callback);
+  };
   function listen(pid, kind, callback) {
     var p = program(pid);
     p[kind] = callback;

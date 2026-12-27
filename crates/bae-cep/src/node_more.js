@@ -155,7 +155,11 @@
       const number = signalNumber(signal);
       if (this.pid === undefined || this.exitCode !== null || this.signalCode !== null) return false;
       const done = !host("process/signal", { pid: this.pid, signal: number }).err;
-      if (done && number) this.killed = true;
+      if (done && number) {
+        this.killed = true;
+        // (Windows has no signals: the one that ended it is known here only.)
+        if (windows) this._signal = signalName(number);
+      }
       return done;
     }
     spawn(start) {
@@ -187,21 +191,28 @@
       this.pid = pid;
       queueMicrotask(() => this.emit("spawn"));
       const listen = window.cep.process;
-      listen.stdout(pid, data => this.stdout && this.stdout.push(Buffer.from(data, "base64")));
-      listen.stderr(pid, data => this.stderr && this.stderr.push(Buffer.from(data, "base64")));
+      const read = stream => data => { if (stream && !stream.destroyed) stream.push(Buffer.from(data, "base64")); };
+      listen.stdout(pid, read(this.stdout));
+      listen.stderr(pid, read(this.stderr));
       listen.onquit(pid, end => {
-        this.exitCode = end.code;
-        this.signalCode = signalName(end.signal);
+        this.signalCode = this._signal || signalName(end.signal);
+        this.exitCode = this._signal ? null : end.code;
         this.emit("exit", this.exitCode, this.signalCode);
-        // Closed: also what it wrote has been read, or nobody wants it.
+        // Closed: also what it wrote has been read, or nobody wants it. Another program it
+        // started may go on writing.
         let open = streams.length;
         const closed = () => { if (!--open) this.emit("close", this.exitCode, this.signalCode); };
         if (!open) { open = 1; closed(); }
-        streams.forEach(stream => {
+        const over = () => streams.forEach(stream => {
+          if (stream._over) return;
+          stream._over = true;
+          if (stream.destroyed) return closed();
           stream.once("end", () => { stream.destroy(); closed(); });
           stream.push(null);
           if (!stream._flowing && !stream.listenerCount("readable") && !stream.listenerCount("data")) stream.resume();
         });
+        if (!end.open || streams.every(stream => stream.destroyed)) over();
+        else window.__bae_cep.processClosed(pid, over);
       });
       return this;
     }
@@ -252,7 +263,11 @@
     };
     child.on("error", error => { broken = Object.assign(error, { cmd: command }); done(); });
     child.on("close", done);
-    watched(child, o, () => { late = true; }).spawn(starting(file, asked.args, o));
+    watched(child, o, () => {
+      late = true;
+      // What it started itself may have its streams, and goes on.
+      child.stdio.slice(1).forEach(stream => stream && stream.destroy());
+    }).spawn(starting(file, asked.args, o));
     [child.stdout, child.stderr].forEach((stream, i) => {
       if (!stream) return;
       if (encoding) stream.setEncoding(encoding);

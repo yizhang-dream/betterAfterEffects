@@ -1258,11 +1258,12 @@ impl HostCalls {
                     let (kind, data) = match output {
                         Output::Stdout(data) => ("stdout", written(0, &data)),
                         Output::Stderr(data) => ("stderr", written(1, &data)),
-                        Output::Quit(ended) if bytes => (
+                        Output::Quit { ended, open } if bytes => (
                             "quit",
-                            json!({ "code": ended.code, "signal": ended.signal }),
+                            json!({ "code": ended.code, "signal": ended.signal, "open": open }),
                         ),
-                        Output::Quit(ended) => ("quit", json!(ended.code.unwrap_or(-1))),
+                        Output::Quit { ended, .. } => ("quit", json!(ended.code.unwrap_or(-1))),
+                        Output::Closed => ("closed", json!(null)),
                     };
                     let script = format!("window.__bae_cep.process({pid}, \"{kind}\", {data});");
                     outbox.lock().unwrap().push((panel.clone(), script));

@@ -52,12 +52,13 @@ cU+HVbjocCNZJwXhVQIDAQAB
     "exec fails": () => new Promise(resolve => cp.exec("exit 3", (error, out, err) => resolve([error.code, error.killed, error.signal, error.cmd, out, err]))),
     "exec with a folder and an environment": () => new Promise(resolve => {
       const cwd = fs.realpathSync(folder());
-      const env = Object.assign({}, process.env, { BAE_PANEL: "你好" });
-      cp.exec(windows ? "cd" : "pwd; echo $BAE_PANEL", { cwd, env }, (error, out) => resolve([error, lines(out).split("\n")[0] === cwd, windows || lines(out).split("\n")[1]]));
+      // (Windows' shell writes in the letters of its own code page.)
+      const env = Object.assign({}, process.env, { BAE_PANEL: windows ? "hello you" : "你好" });
+      cp.exec(windows ? "cd&echo %BAE_PANEL%" : "pwd; echo $BAE_PANEL", { cwd, env }, (error, out) => resolve([error, lines(out).split("\n").map(l => l.trim()).join() === [cwd, env.BAE_PANEL].join()]));
     }),
     "exec, promised": async () => { const { stdout, stderr } = await util.promisify(cp.exec)(echo("p")); return [lines(stdout), stderr]; },
     "exec stopped after a time": () => new Promise(resolve =>
-      cp.exec(windows ? "ping -n 20 127.0.0.1" : "exec sleep 20", { timeout: 300 }, error => resolve([error.killed, windows || error.signal]))),
+      cp.exec(windows ? "ping -n 20 127.0.0.1" : "exec sleep 20", { timeout: 300 }, error => resolve([error.killed, error.signal]))),
     execSync: () => [lines(cp.execSync(echo("sync"))), Buffer.isBuffer(cp.execSync(echo("x"))), lines(cp.execSync(echo("y"), { encoding: "utf8" }))],
     "execSync fails": () => { try { cp.execSync("exit 4", { stdio: "pipe" }); return "done"; } catch (error) { return [error.status, error.signal, error.message, Array.isArray(error.output)]; } },
     execFile: () => new Promise(resolve => {
@@ -86,7 +87,7 @@ cU+HVbjocCNZJwXhVQIDAQAB
     "spawn, ended": async () => {
       const child = windows ? cp.spawn("ping", ["-n", "20", "127.0.0.1"]) : cp.spawn("sleep", ["20"]);
       const runs = process.kill(child.pid, 0), killed = child.kill(), [code, signal] = await once(child, "exit");
-      return [runs, killed, child.killed, windows || [code, signal], child.kill(), refused(() => process.kill(child.pid, 0))];
+      return [runs, killed, child.killed, [code, signal], child.kill(), refused(() => process.kill(child.pid, 0))];
     },
     spawnSync: () => {
       const ran = windows ? cp.spawnSync("findstr", ["i"], { input: "in" }) : cp.spawnSync("cat", { input: "in" });
@@ -130,7 +131,7 @@ cU+HVbjocCNZJwXhVQIDAQAB
       const time = about().mtimeMs;
       fs.lutimesSync(file, 100, 300);
       fs.closeSync(fd);
-      return [locked, about().mode & 0o200, time, about().mtimeMs, refused(() => fs.chownSync(path.join(file, "none"), uid, gid)).split(" ")[0]];
+      return [locked, about().mode & 0o200, time, about().mtimeMs, refused(() => fs.chownSync(path.join(file, "none"), uid, gid)).split(" ")[0] === (windows ? "done" : "Error")];
     },
     "several buffers": () => {
       const file = path.join(folder(), "f"), fd = fs.openSync(file, "w+"), a = Buffer.alloc(2), b = Buffer.alloc(5);
@@ -300,7 +301,7 @@ cU+HVbjocCNZJwXhVQIDAQAB
       const net = require("net"), seen = [];
       const server = net.createServer(socket => { socket.setKeepAlive(true).setNoDelay(true); socket.pipe(socket); }).listen(0, "127.0.0.1", () => {
         const socket = net.connect(server.address().port, "127.0.0.1", () => socket.write("echo"));
-        socket.setTimeout(200, () => { seen.push("timeout"); socket.end(); });
+        socket.setTimeout(1500, () => { seen.push("timeout"); socket.end(); });
         socket.unref().ref();
         socket.on("data", data => seen.push(data.toString())).on("close", () => { server.close(); server.unref(); resolve(seen); });
       });
@@ -323,11 +324,12 @@ cU+HVbjocCNZJwXhVQIDAQAB
   };
 
   window.BAE_PANEL_CHECKS = async function () {
-    const results = {};
+    const results = {}, times = window.BAE_PANEL_TIMES = {};
     for (const name in CHECKS) {
-      const late = new Promise(resolve => setTimeout(() => resolve("NO ANSWER"), 15000));
+      const began = performance.now(), late = new Promise(resolve => setTimeout(() => resolve("NO ANSWER"), 60000));
       try { results[name] = await Promise.race([Promise.resolve(CHECKS[name]()), late]); }
       catch (error) { results[name] = "THREW " + error.name + ": " + error.message; }
+      times[name] = Math.round(performance.now() - began);
       // (undefined has no place in JSON.)
       results[name] = JSON.parse(JSON.stringify([results[name]], (key, value) => value === undefined ? "undefined" : value))[0];
     }

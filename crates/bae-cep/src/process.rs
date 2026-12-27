@@ -99,8 +99,17 @@ impl From<ExitStatus> for Ended {
 pub enum Output {
     Stdout(Vec<u8>),
     Stderr(Vec<u8>),
-    Quit(Ended),
+    /// It ended. `open`: a program it started goes on and has its streams;
+    /// [`Output::Closed`] comes when nobody has.
+    Quit {
+        ended: Ended,
+        open: bool,
+    },
+    Closed,
 }
+
+/// How long the last a program wrote may take to be read, once it ended.
+const REST: Duration = Duration::from_millis(500);
 
 /// Bytes that come in pieces, as text: a character that is not whole yet waits for the
 /// rest of it.
@@ -164,25 +173,26 @@ impl Processes {
         let mut child = start.spawn()?;
         let pid = child.id();
         let output = Arc::new(output);
-        let readers: Vec<_> = streams(&mut child)
-            .into_iter()
-            .map(|(errors, mut stream)| {
-                let output = output.clone();
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 8192];
-                    while let Ok(n @ 1..) = stream.read(&mut buf) {
-                        let bytes = buf[..n].to_vec();
-                        output(
-                            pid,
-                            match errors {
-                                true => Output::Stderr(bytes),
-                                false => Output::Stdout(bytes),
-                            },
-                        );
-                    }
-                })
-            })
-            .collect();
+        let streams = streams(&mut child);
+        let open = Arc::new((Mutex::new(streams.len()), Condvar::new()));
+        for (errors, mut stream) in streams {
+            let (output, open) = (output.clone(), open.clone());
+            std::thread::spawn(move || {
+                let mut buf = [0u8; 8192];
+                while let Ok(n @ 1..) = stream.read(&mut buf) {
+                    let bytes = buf[..n].to_vec();
+                    output(
+                        pid,
+                        match errors {
+                            true => Output::Stderr(bytes),
+                            false => Output::Stdout(bytes),
+                        },
+                    );
+                }
+                *open.0.lock().unwrap() -= 1;
+                open.1.notify_all();
+            });
+        }
         let stdin = child.stdin.take();
         let child = Arc::new(Mutex::new(child));
         let ended = Arc::new((Mutex::new(false), Condvar::new()));
@@ -196,23 +206,46 @@ impl Processes {
         );
         let running = self.running.clone();
         std::thread::spawn(move || {
-            for reader in readers {
-                reader.join().unwrap();
-            }
-            // (Not `wait`: with streams nobody reads this begins at once, and holding the
-            // child would keep others from ending it.)
-            let status = loop {
+            let (open, closed) = &*open;
+            // Most end with their streams. (Not `wait`: holding the child would keep others
+            // from ending it.)
+            let how = loop {
                 match child.lock().unwrap().try_wait() {
                     Ok(None) => {}
                     Ok(Some(status)) => break status.into(),
                     Err(_) => break Ended::default(),
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                let open = open.lock().unwrap();
+                match *open {
+                    0 => {
+                        drop(open);
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    _ => drop(
+                        closed
+                            .wait_timeout(open, Duration::from_millis(50))
+                            .unwrap(),
+                    ),
+                }
             };
+            let left = open.lock().unwrap();
+            let left = closed.wait_timeout_while(left, REST, |n| *n > 0).unwrap();
+            let still = *left.0 > 0;
+            drop(left);
             running.lock().unwrap().remove(&pid);
             *ended.0.lock().unwrap() = true;
             ended.1.notify_all();
-            output(pid, Output::Quit(status));
+            output(
+                pid,
+                Output::Quit {
+                    ended: how,
+                    open: still,
+                },
+            );
+            if still {
+                drop(closed.wait_while(open.lock().unwrap(), |n| *n > 0).unwrap());
+                output(pid, Output::Closed);
+            }
         });
         Ok(pid)
     }
@@ -287,13 +320,16 @@ pub fn run(start: &Start, input: Vec<u8>, limit: Option<Duration>) -> io::Result
         // (It may write before it read everything, or read nothing.)
         std::thread::spawn(move || stdin.write_all(&input));
     }
+    let read = Arc::new(Mutex::new([Vec::new(), Vec::new()]));
     let readers: Vec<_> = streams(&mut child)
         .into_iter()
         .map(|(errors, mut stream)| {
+            let read = read.clone();
             std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                let _ = stream.read_to_end(&mut bytes);
-                (errors, bytes)
+                let mut buf = [0u8; 65536];
+                while let Ok(n @ 1..) = stream.read(&mut buf) {
+                    read.lock().unwrap()[usize::from(errors)].extend_from_slice(&buf[..n]);
+                }
             })
         })
         .collect();
@@ -312,12 +348,17 @@ pub fn run(start: &Start, input: Vec<u8>, limit: Option<Duration>) -> io::Result
             std::thread::sleep(Duration::from_millis(2));
         },
     };
+    // (One that was stopped may have started another that goes on and has its streams.)
+    let until = ran.late.then(|| Instant::now() + REST);
     for reader in readers {
-        match reader.join().unwrap() {
-            (true, bytes) => ran.stderr = bytes,
-            (false, bytes) => ran.stdout = bytes,
+        while until.is_some_and(|until| !reader.is_finished() && Instant::now() < until) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if until.is_none() || reader.is_finished() {
+            reader.join().unwrap();
         }
     }
+    [ran.stdout, ran.stderr] = std::mem::take(&mut *read.lock().unwrap());
     ran.ended = status.into();
     Ok(ran)
 }
@@ -364,7 +405,7 @@ mod unix_tests {
         processes.write_stdin(pid, b"hi\n").unwrap();
         let mut seen = Vec::new();
         while let Ok(o) = rx.recv_timeout(Duration::from_secs(5)) {
-            let quit = matches!(o, Output::Quit(_));
+            let quit = matches!(o, Output::Quit { .. });
             seen.push(o);
             if quit {
                 break;
@@ -378,17 +419,46 @@ mod unix_tests {
             seen.contains(&Output::Stderr(b"oops\n".to_vec())),
             "{seen:?}"
         );
-        let three = Ended {
+        let ended = Ended {
             code: Some(3),
             signal: None,
         };
-        assert_eq!(seen.last(), Some(&Output::Quit(three)));
+        assert_eq!(seen.last(), Some(&Output::Quit { ended, open: false }));
         assert!(!processes.is_running(pid));
         processes.wait(pid);
         let slow = processes.create(&shell("sleep 0.2"), |_, _| {}).unwrap();
         processes.wait(slow);
         assert!(!processes.is_running(slow));
         assert!(processes.create(&Start::default(), |_, _| {}).is_err());
+    }
+
+    /// A program that leaves another behind, with its streams, has ended all the same.
+    #[test]
+    fn what_a_program_leaves_behind_does_not_hold_up_its_end() {
+        let processes = Processes::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let leaves = shell("echo here; sleep 3 & exit 5");
+        let began = Instant::now();
+        let tell = move |_, o| {
+            let _ = tx.lock().unwrap().send(o);
+        };
+        processes.create(&leaves, tell).unwrap();
+        let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert_eq!(next(), Output::Stdout(b"here\n".to_vec()));
+        let ended = Ended {
+            code: Some(5),
+            signal: None,
+        };
+        assert_eq!(next(), Output::Quit { ended, open: true });
+        assert!(began.elapsed() < Duration::from_millis(2500));
+        assert_eq!(next(), Output::Closed);
+        // And one that is stopped is not waited for longer.
+        let began = Instant::now();
+        let limit = Some(Duration::from_millis(100));
+        let ran = run(&shell("echo here; sleep 4; true"), vec![], limit).unwrap();
+        assert!(ran.late && ran.stdout == b"here\n");
+        assert!(began.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

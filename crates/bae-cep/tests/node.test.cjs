@@ -17,7 +17,8 @@ function page(platform, root, web = {}) {
     send(body) {
       const args = JSON.parse(body);
       let result = { err: 3 };
-      if (this.url.endsWith("/util/env")) result = { err: 0, data: {} };
+      if (this.url.endsWith("/util/env")) result = { err: 0, data: web.variables || {} };
+      if (web.program && this.url.includes("/process/")) result = web.program(this.url.split("/").pop(), args);
       if (this.url.endsWith("/util/zlib")) {
         const zlib = require("node:zlib");
         result = { data: zlib[args.op + "Sync"](Buffer.from(args.data, "base64")).toString("base64") };
@@ -205,6 +206,8 @@ test("descriptors preserve flags, buffers, offsets and closed-handle errors", as
   const lib = load("fs");
   const handle = await load("fs/promises").open("中文.bin", "wx+");
   assert.equal(handle.fd, 3);
+  // The first thing: what the page before left open is closed.
+  assert.equal(calls.shift()[0], "reset");
   assert.deepEqual(calls[0][1], { path: "C:\\CEP\\中文.bin", mode: 0o666, read: true, write: true, create: true,
     append: false, truncate: true, exclusive: true });
   const buffer = load("buffer").Buffer.from("[...]");
@@ -347,6 +350,45 @@ test("window visibility is local and updated before host callbacks", () => {
   ctx.__bae_cep.hostEvent(type, "CSXS", true);
   ctx.__bae_cep.hostEvent(type, "CSXS", false);
   assert.deepEqual(values, ["false", "true", "false"]);
+});
+
+test("Windows' environment has names in any case", () => {
+  const variables = { Path: "C:\\Windows", COMSPEC: "C:\\cmd.exe" };
+  const { env } = page("win32", "C:\\CEP", { variables })("process");
+  assert.deepEqual([env.PATH, env.ComSpec, env.none, "path" in env, "none" in env], ["C:\\Windows", "C:\\cmd.exe", undefined, true, false]);
+  env.path = 7;
+  delete env.comspec;
+  assert.deepEqual(Object.assign({}, env), { Path: "7" });
+  assert.equal(page("darwin", "/CEP", { variables })("process").env.PATH, undefined);
+});
+
+test("a program that leaves another behind has ended, and one stopped after a time is not waited for", async () => {
+  const told = {}, asked = [];
+  const on = kind => (pid, callback) => { told[kind] = callback; };
+  const web = {
+    program: (op, args) => { asked.push([op, args.signal]); return { err: 0, data: 5 }; },
+    cep: { process: { stdout: on("stdout"), stderr: on("stderr"), onquit: on("quit") } },
+    __bae_cep: { processClosed: on("closed") },
+  };
+  const cp = page("win32", "C:\\CEP", web)("child_process"), text = t => Buffer.from(t).toString("base64");
+  const seen = [], child = cp.spawn("a");
+  child.on("exit", (code, signal) => seen.push(["exit", code, signal])).on("close", code => seen.push(["close", code]));
+  child.stdout.on("data", data => seen.push(data.toString()));
+  told.quit({ code: 3, signal: null, open: true });
+  told.stdout(text("more"));
+  await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(seen, [["exit", 3, null], "more"]);
+  told.closed();
+  await new Promise(done => setTimeout(done, 5));
+  assert.deepEqual(seen.pop(), ["close", 3]);
+
+  // Windows says 1 of one that was ended.
+  const answer = new Promise(resolve => cp.exec("ping", { timeout: 5 }, (error, out) => resolve([error.killed, error.signal, error.code, out])));
+  told.stdout(text("one"));
+  await new Promise(done => setTimeout(done, 20));
+  assert.deepEqual(asked.at(-1), ["signal", 15]);
+  told.quit({ code: 1, signal: null, open: true });
+  assert.deepEqual(await answer, [true, "SIGTERM", null, "one"]);
 });
 
 test("domains route emitter errors and intercept callback failures locally", () => {

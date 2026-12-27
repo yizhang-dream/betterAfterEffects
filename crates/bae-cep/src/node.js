@@ -1316,7 +1316,15 @@
   }
   nodeFs.realpathSync.native = nodeFs.realpathSync;
   // Keep the cursor and access rights on the native File for this page.
+  // What the page before left open in this panel, when it had no time to say so: where
+  // the system shows pages with Chromium one that goes may not ask anything.
+  var asked = {};
+  function fresh(kind) {
+    if (!asked[kind]) host(kind + "/reset", {});
+    asked[kind] = true;
+  }
   function descriptor(op, args) {
+    fresh("fd");
     var result = host("fd/" + op, args);
     if (result.err) throw nodeError(result.err, op, args.path);
     return result.data;
@@ -1737,6 +1745,21 @@
   nodeProcess.hrtime.bigint = function () {
     return BigInt(Math.floor(performance.now() * 1e6));
   };
+  // On Windows `process.env.ComSpec` and `process.env.COMSPEC` are the same.
+  function anyCase(variables) {
+    const name = (all, asked) => {
+      if (typeof asked !== "string" || asked in all) return asked;
+      const upper = asked.toUpperCase();
+      return Object.keys(all).find(key => key.toUpperCase() === upper) || asked;
+    };
+    return new Proxy(variables, {
+      get: (all, asked) => all[name(all, asked)],
+      has: (all, asked) => name(all, asked) in all,
+      set(all, asked, value) { all[name(all, asked)] = String(value); return true; },
+      deleteProperty: (all, asked) => delete all[name(all, asked)],
+      getOwnPropertyDescriptor: (all, asked) => Object.getOwnPropertyDescriptor(all, name(all, asked)),
+    });
+  }
   // AE's pages see AE's environment; BAE's see BAE's (read when first used).
   Object.defineProperty(nodeProcess, "env", {
     enumerable: true,
@@ -1744,6 +1767,7 @@
       if (!environment) {
         var result = host("util/env", {});
         environment = result.err === 0 ? result.data : {};
+        if (windows) environment = anyCase(environment);
       }
       return environment;
     },
@@ -2264,6 +2288,7 @@
     return Object.assign(new Error(op + " " + code), { code, syscall: op });
   }
   function tcp(op, args) {
+    fresh("net");
     var result = host("net/" + op, args);
     if (result.err) throw socketError(op, result.err);
     return result;
@@ -2388,9 +2413,11 @@
     }
   };
   if (window.addEventListener) window.addEventListener("pagehide", function () {
-    if (endpoints.size) tcp("reset", {});
-    endpoints.clear();
-    descriptor("reset", {});
+    try {
+      if (endpoints.size) tcp("reset", {});
+      endpoints.clear();
+      if (asked.fd) descriptor("reset", {});
+    } catch (error) {}
   });
   function isIPv4(s) {
     return typeof s === "string" && s.split(".").length === 4 &&

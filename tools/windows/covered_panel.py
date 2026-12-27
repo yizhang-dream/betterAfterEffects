@@ -122,10 +122,12 @@ def look(bae, results, folder):
     results.add(abs(blues - whole) < whole * 0.1, f"the panel on top is whole: {blues} of {whole:.0f} pixels")
 
     # The one on top by its title bar, so that it has a corner of the other.
-    name = "blue"
-    tab = mouse.middle(f"^Cover {name}$", (blue[0] - 40, blue[1] - 90, blue[2] + 40, blue[1] + 10))
-    title = (blue[2] - 40 * scale, tab[1] - 22 * scale)
-    mouse.hand.drag(title, (title[0] + green[0] + SIDE * scale / 2 - blue[0], title[1] + green[1] + SIDE * scale / 2 - blue[1]))
+    def move(page, dx, dy):
+        """By its window's title bar, which is above the row of tabs above the page."""
+        title = (page[2] - 40 * scale, page[1] - 41 * scale)
+        mouse.hand.drag(title, (title[0] + dx, title[1] + dy))
+
+    move(blue, green[0] + SIDE * scale / 2 - blue[0], green[1] + SIDE * scale / 2 - blue[1])
     screen = seen("over a corner")
     (green, greens), (blue, blues) = screen.of("green"), screen.of("blue")
     side = SIDE * scale
@@ -158,7 +160,13 @@ def look(bae, results, folder):
     press("Esc")
     results.add(seen("the menu is gone").of(top)[1] == full, "without the menu it is whole again")
 
-    # A dialog in the middle of the window.
+    # A dialog in the middle of the window, which has a part of each page.
+    screen, middle = Screen(), bae.at((0.5, 0.5))[0]
+    for name, side in (("blue", 1), ("green", -1)):
+        page = screen.of(name)[0]
+        page = (page[0], page[1], page[0] + SIDE * scale, page[1] + SIDE * scale)
+        move(page, middle + side * 330 * scale - (page[0] + page[2]) / 2, 0)
+        time.sleep(1)
     counted = clicks("green"), clicks("blue")
     press("Ctrl+N")
     assert until(lambda: [n for n in mouse.panels.once() if n[0] == "Composition Settings"], 30, None), "no dialog"
