@@ -450,12 +450,7 @@ pub(crate) fn catalog_node(ui: &mut Ui, cx: &mut PanelContext<'_>, node: &'stati
             }
         }
         Node::Submenu(_) => {}
-        // The effect list comes from the effect registry (not wired to menus yet).
-        Node::Effects => {
-            for c in catalog::effect_categories() {
-                ui.add_enabled(false, egui::Button::new(tr(c)));
-            }
-        }
+        Node::Effects => crate::effects::layer_menu(ui, cx),
     }
 }
 

@@ -371,11 +371,7 @@ fn native_node(
             }
         }
         Node::Submenu(_) => {}
-        Node::Effects => {
-            for c in catalog::effect_categories() {
-                out.push(Item::tagged(tr(c), false, *c));
-            }
-        }
+        Node::Effects => out.extend(crate::effects::native_layer_menu(cx, enabled)),
     }
 }
 
