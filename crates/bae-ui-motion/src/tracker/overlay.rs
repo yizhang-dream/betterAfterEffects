@@ -170,6 +170,16 @@ struct Shown {
 }
 impl Overlay {
     #[allow(clippy::too_many_arguments)]
+    /// Whether the points of a track on `layer` are drawn, and dragged.
+    pub(crate) fn shows(cx: &PanelContext<'_>, layer: &PrimPath) -> bool {
+        let shared = cx.resources.get::<Shared>();
+        shared.is_some_and(|sh| {
+            let s = sh.lock().unwrap();
+            let track = s.current.as_ref();
+            track.is_some_and(|t| query::owning_layer(cx.stage, t).as_ref() == Some(layer))
+        })
+    }
+
     pub(crate) fn draw(
         &mut self,
         ui: &Ui,

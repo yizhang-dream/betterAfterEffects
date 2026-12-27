@@ -38,6 +38,7 @@ mod free_transform;
 mod gizmo3d;
 mod group_edit;
 pub(crate) mod guides;
+pub(crate) mod layer_masks;
 mod layout;
 mod look_at;
 mod menu;
@@ -2694,6 +2695,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             self.mask_start_color,
+            None,
         );
         if let Some(d) = &self.shape {
             d.paint(&painter, &view);
@@ -2716,6 +2718,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
+            None,
         );
         feather_tool::frame(
             &mut self.feather,
@@ -2728,6 +2731,7 @@ impl Panel for CompositionViewer {
             &view,
             effective,
             &painter,
+            None,
         );
         let type_cursor = type_tool::frame(
             &mut self.type_tool,

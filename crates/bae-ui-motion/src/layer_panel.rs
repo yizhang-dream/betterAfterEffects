@@ -87,6 +87,11 @@ pub struct LayerPanel {
     stroke: Option<Drawn>,
     /// Puppet tools: pins added, selected and dragged here too (AE).
     puppet: crate::viewer::puppet_tool::PuppetState,
+    /// The masks: drawn, and their points moved, here too (AE).
+    masks: crate::viewer::layer_masks::LayerMasks,
+    /// The layer with all its masks, the view of it and its magnification, as last
+    /// drawn: what a key moves or deletes.
+    masked: Option<(EvaluatedComp, View, f32)>,
     /// The points and the handles of the effect it shows.
     effect_points: crate::viewer::effect_points::EffectPoints,
     plugin_handles: crate::viewer::plugin_handles::PluginHandles,
@@ -287,6 +292,13 @@ pub(crate) fn alone(
     isolated(comp, layer, effects, false)
 }
 
+/// `one`, a layer in its own space ([`isolated`]), with the masks of `layer`, which it is of.
+fn with_masks(one: &EvaluatedComp, layer: &bae_anim::EvaluatedLayer) -> EvaluatedComp {
+    let mut one = one.clone();
+    one.layers[0].masks.clone_from(&layer.masks);
+    one
+}
+
 /// Source analysis and mask editing use local bounds. Effect tools see
 /// exactly the canvas their effect reads, even before its first stroke.
 pub(crate) fn isolated(
@@ -381,6 +393,9 @@ impl Panel for LayerPanel {
                 s.stop();
                 s.set_time(&info, at);
             }
+            return true;
+        }
+        if self.on_masks(action, cx) {
             return true;
         }
         if action.id == crate::viewer::ZOOM_100 {
@@ -517,8 +532,14 @@ impl Panel for LayerPanel {
         let matte = roto_index.filter(
             |i| matches!((self.show, self.render), (Show::Effect(shown), true) if shown == *i),
         );
+        let show_masks = self.show == Show::Masks && !effect_view;
         let subject = |panel: &Self, comp: &EvaluatedComp| {
             let (mut one, min) = isolated(comp, &layer, effects, effect_view)?;
+            // Render in Masks view: the picture is cut out.
+            if show_masks && panel.render {
+                one = with_masks(&one, comp.layer(&layer)?);
+                panel.masks.show_edit(&mut one);
+            }
             if let Some(e) = matte.and_then(|i| one.layers[0].effects.get_mut(i)) {
                 panel.roto.view.apply(e);
             }
@@ -626,6 +647,26 @@ impl Panel for LayerPanel {
                 let busy = panning || guide_busy;
                 self.controls(ui, cx, &session, area, &view, &comp, evaluated, time, busy);
             }
+            // The masks. A tool that makes one goes to their view.
+            let tool = crate::tools::shared(cx.resources).lock().current();
+            let makes = tool.is_shape() || tool.is_pen();
+            self.masked = None;
+            if (show_masks || makes)
+                && !panning
+                && !guide_busy
+                && crate::viewer::layer_masks::LayerMasks::takes(tool)
+                && !(tool == crate::tools::Tool::Selection
+                    && crate::tracker::overlay::Overlay::shows(cx, &layer))
+                && let Some((plain, _)) = isolated(&comp, &layer, 0, false)
+            {
+                let mut masked = with_masks(&plain, evaluated);
+                self.masks.show_edit(&mut masked);
+                (self.masks).frame(ui, cx, &session, &info, &masked, &view, area, &layer, tool);
+                if makes && self.masks.busy() {
+                    self.show = Show::Masks;
+                }
+                self.masked = Some((masked, view, mag));
+            }
         }
         self.liquify.update(ui, cx, &session);
         let in_out = (evaluated.timing.in_point, evaluated.timing.out_point);
@@ -693,6 +734,30 @@ impl LayerPanel {
             .or_else(|| shown_layer(session))
     }
 
+    /// The keys that move, delete or select the masks' points.
+    fn on_masks(&mut self, action: &bae_ui::Invocation, cx: &mut PanelContext<'_>) -> bool {
+        if self.masks.busy() {
+            return true;
+        }
+        let Some((comp, view, mag)) = &self.masked else {
+            return false;
+        };
+        let session = common::session(cx.resources);
+        match action.id.as_str() {
+            crate::tools::ids::NUDGE => {
+                let part = |k: &str| action.params.get(k).and_then(|v| v.as_f64());
+                let [x, y] = ["dx", "dy"].map(|k| part(k).unwrap_or(0.0));
+                let d = DVec2::new(x, y) / f64::from(mag.max(1e-6));
+                self.masks.nudge(cx, &session, comp, view, d)
+            }
+            crate::actions::ids::DELETE => {
+                let info = common::active_comp(cx.stage, &session);
+                info.is_some_and(|info| self.masks.delete(cx, &session, &info, comp, view))
+            }
+            id => self.masks.select(id, cx, &session, comp, view),
+        }
+    }
+
     /// Whether the picture shown is that of the current time.
     fn ready(&self) -> bool {
         let late = |g: &GpuPreview| g.preparing || g.waiting_for_samples() || g.awaits_picture();
@@ -716,6 +781,8 @@ impl LayerPanel {
             display: state
                 .and_then(|v| serde_json::from_value(v["display"].clone()).ok())
                 .unwrap_or_default(),
+            // (AE 26.2.1 opens every layer so, with masks or without.)
+            show: Show::Masks,
             render: state
                 .and_then(|s| s.get("render"))
                 .and_then(|v| v.as_bool())
@@ -960,7 +1027,9 @@ impl LayerPanel {
         );
         if self.show == Show::Masks {
             let to_panel = crate::viewer::mask_matrix(one, &one.layers[0], None);
-            for m in &layer.masks {
+            let mut edited = with_masks(one, layer);
+            self.masks.show_edit(&mut edited);
+            for m in &edited.layers[0].masks {
                 let stroke = Stroke::new(1.0, crate::viewer::mask_color(cx.stage, &m.path));
                 painter.extend(crate::viewer::path_shapes(
                     &m.shape, &to_panel, view, stroke,
