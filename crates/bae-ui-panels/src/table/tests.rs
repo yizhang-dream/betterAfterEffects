@@ -755,6 +755,8 @@ fn a_menu_bar_has_all_its_lines_and_those_nobody_handles_are_grey() {
         ("Window", "All History"),
     ];
     assert_eq!(all, is.map(|(t, e)| (t, e.to_owned())));
+    // (Whatever these words are elsewhere.)
+    assert_eq!(tree.names_zh["Object"], "对象");
     // What each runs, and with which key.
     let (stage, resources) = (Stage::new(), Resources::new());
     let handled = std::collections::HashSet::from(["test.group".to_owned()]);

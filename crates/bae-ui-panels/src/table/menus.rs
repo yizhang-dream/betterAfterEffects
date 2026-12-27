@@ -7,7 +7,7 @@ use bae_ui::menu::{MenuItemSpec, MenuPos};
 use bae_ui::{Binding, Chord, Invocation};
 use serde_json::json;
 
-use super::{Kind, Part, Place, Tables};
+use super::{Kind, Names, Part, Place, Tables};
 
 /// A craft's menu bar.
 #[derive(Clone, Copy)]
@@ -60,6 +60,9 @@ impl Menus {
 
     /// The menu items, by the ids they are registered with.
     pub fn items(&self) -> Vec<(String, MenuItemSpec)> {
+        let menus = self.tables.get(self.id).into_iter().flat_map(|w| &w.parts);
+        let menus: Vec<Names> = menus.map(|menu| menu.name).collect();
+        let zh = |en: &str| menus.iter().find(|m| m.en == en).map(|m| m.zh.to_owned());
         let lines = self.lines().into_iter();
         let item = |(i, line): (usize, Line)| {
             let part = line.part;
@@ -69,6 +72,7 @@ impl Menus {
                 .at(line.levels)
                 .workspace(self.workspace);
             item.title_zh = Some(part.name.zh.to_owned());
+            item.menu_zh = line.path.first().and_then(|top| zh(top));
             let item = match part.kind {
                 Kind::Item => item.needs_handler(),
                 // A title over the lines under it.

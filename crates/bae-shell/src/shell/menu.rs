@@ -438,7 +438,7 @@ impl AppMenu {
                 }
                 continue;
             }
-            let sub = Submenu::new(menu_text(tr(title), mnemonic(title)), true);
+            let sub = Submenu::new(menu_text(contributed.name(title), mnemonic(title)), true);
             append_entries(&sub, entries, &mut items, &mut special)?;
             #[cfg(target_os = "macos")]
             if title == "View" {
@@ -536,7 +536,7 @@ impl AppMenu {
             if unchanged.contains(title.as_str()) {
                 continue;
             }
-            let label = menu_text(tr(title), mnemonic(title));
+            let label = menu_text(tree.name(title), mnemonic(title));
             let sub = if let Some(muda::MenuItemKind::Submenu(sub)) = current.get(at) {
                 if sub.text() != label {
                     sub.set_text(label);
