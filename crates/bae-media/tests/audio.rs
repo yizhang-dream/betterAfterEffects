@@ -502,6 +502,7 @@ fn sound_begins_where_the_movie_has_it() {
     tone_begins("late-sound.mp4", 1.0, Some(1.6));
     tone_begins("late-picture.mp4", 0.48, Some(1.58));
     tone_begins("fragmented.mp4", 1.0, None);
+    tone_begins("pieces.mp4", 1.0, None);
 }
 
 /// An MP3 file with a varying bit rate that does not say its length: 3 s of silence, 3 of noise.
