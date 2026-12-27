@@ -4290,3 +4290,40 @@ fn scripts_read_motion_trackers() {
         ]))
     );
 }
+
+/// Sound turned into keyframes, tracked points: scripts set one for every frame. Each
+/// used to copy and write all of them, and the script was stopped after 30 seconds (AE:
+/// 0.2 s). One undo step takes them all back.
+#[test]
+fn thousands_of_keyframes_are_set_in_one_go() {
+    let mut fx = Fx::new();
+    fx.ok(
+        "var c = app.project.items.addComp('C', 100, 100, 1, 200, 60);
+        c.layers.addSolid([1, 1, 1], 'S', 10, 10, 1).rotation.setValueAtTime(0, 7); 1",
+    );
+    let out = fx.ok(
+        "var s = app.project.item(1).layer(1), ts = [], vs = [], ps = [];
+        for (var i = 0; i < 10800; i++) { ts.push(i / 60); vs.push(i % 90); ps.push([i % 90, i % 70]); }
+        s.rotation.setValuesAtTimes(ts, vs);
+        s.position.setValuesAtTimes(ts, ps);
+        for (var i = 0; i < 3000; i++) s.opacity.setValueAtTime(ts[i], vs[i]);
+        var last; for (var i = 0; i < 3000; i++) last = s.scale.addKey(ts[i]);
+        [s.rotation.numKeys, s.position.numKeys, s.opacity.numKeys, s.scale.numKeys, last,
+            s.rotation.keyValue(10800), s.position.keyValue(100)[1], s.opacity.keyValue(95), s.scale.addKey(1)]",
+    );
+    assert_eq!(
+        out,
+        json!([
+            10800.0, 10800.0, 3000.0, 3000.0, 3000.0, 89.0, 29.0, 4.0, 61.0
+        ])
+    );
+    fx.stage.undo(&fx.author).unwrap();
+    let comp = fx.comps().pop().unwrap();
+    let layer = query::comp_layers(&fx.stage, &comp).remove(0);
+    let keys =
+        |attr: &str| query::attr_spec(&fx.stage, &layer, attr).map_or(0, |s| s.keyframes.len());
+    assert_eq!(keys("transform:rotation"), 1);
+    for attr in ["position", "opacity", "scale"] {
+        assert_eq!(keys(&format!("transform:{attr}")), 0, "{attr}");
+    }
+}

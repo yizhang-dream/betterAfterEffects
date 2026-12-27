@@ -5156,3 +5156,82 @@ fn a_working_space_is_one_of_those_there_are() {
     let all = json!({"working_space": "Rec.2100 PQ W203", "linearize": true});
     f.run("project.set_settings", all);
 }
+
+/// A keyframe is set by writing those that change, not all of them. What the attribute
+/// becomes is what it does when it is worked out as a whole, whatever its keyframes are:
+/// automatic in time or in space, roving, first, last, or there already.
+#[test]
+fn one_keyframe_set_leaves_what_the_whole_attribute_becomes() {
+    use bae_model::{Keyframe, KeyframeFlags, Op};
+    let mut random = 7_u64;
+    let mut next = |below: u64| {
+        random = random
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1);
+        (random >> 33) % below
+    };
+    for name in ["rotation", "position", "scale", "orientation"] {
+        let attr = format!("transform:{name}");
+        let mut f = Fx::new();
+        let comp = f.comp();
+        let layer = f.layer(&comp, "solid", json!({}));
+        f.run(
+            "attr.set_animated",
+            json!({"path": layer, "attr": attr, "animated": true, "time": Time(SEC)}),
+        );
+        for step in 0..400 {
+            let time = Time(SEC / 10 * next(60) as i64);
+            let value = match name {
+                "rotation" => Value::Float(next(100) as f64),
+                _ => Value::Vec3([next(100) as f64, next(100) as f64, next(100) as f64]),
+            };
+            // Now and then one gets options of its own, the others being brought up to
+            // date with it.
+            if step % 7 == 3 {
+                let mut spec = query::attr_spec(&f.stage, &layer, &attr).unwrap().clone();
+                let flags = KeyframeFlags {
+                    temporal_auto_bezier: next(2) == 0,
+                    spatial_auto_bezier: name == "position" && next(2) == 0,
+                    roving: name == "position" && step > 200 && next(4) == 0,
+                    ..Default::default()
+                };
+                let key = Keyframe {
+                    flags,
+                    ..Keyframe::linear(value)
+                };
+                spec.keyframes.insert(time, key);
+                let kind = bae_anim::schema::curve_kind(&attr, &spec);
+                spec.keyframes = bae_anim::edit::update_auto_values(&spec.keyframes, kind);
+                let (path, attr) = (layer.clone(), attr.clone());
+                f.stage
+                    .transact(&f.author, "options", |tx| {
+                        let spec = Some(spec);
+                        tx.apply(Op::SetAttr { path, attr, spec })
+                    })
+                    .unwrap();
+                continue;
+            }
+            let whole = bae_motion::keys::spec_with_value_at(
+                &f.stage,
+                &layer,
+                &attr,
+                time,
+                value.clone(),
+                false,
+            );
+            f.run(
+                "attr.set_at",
+                json!({"path": layer, "attr": attr, "time": time, "value": value}),
+            );
+            let now = query::attr_spec(&f.stage, &layer, &attr).unwrap();
+            assert_eq!(*now, whole, "{attr}, step {step}");
+        }
+        assert!(
+            query::attr_spec(&f.stage, &layer, &attr)
+                .unwrap()
+                .keyframes
+                .len()
+                > 40
+        );
+    }
+}

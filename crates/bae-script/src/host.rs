@@ -1167,8 +1167,10 @@ impl RunState<'_, '_, '_> {
             )?;
         }
         self.plugin_hears(&path, &attr, t)?;
-        let index = self.keys(&path, &attr).iter().position(|k| *k == kt);
-        Ok(json!(index.map_or(0, |i| i + 1)))
+        let index = query::attr_spec(self.stage(), &path, &attr)
+            .filter(|s| s.keyframes.contains_key(&kt))
+            .map_or(0, |s| s.keyframes.range(..=kt).count());
+        Ok(json!(index))
     }
 
     fn key_at(&self, args: &Json) -> Result<(PrimPath, String, Time), String> {
