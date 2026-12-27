@@ -1,0 +1,27 @@
+name: tmp slow gpu
+on: { push: { branches: ['tmp/slow-gpu-psdwin'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/slow-gpu-psdwin', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, RUST_BACKTRACE: 1, BAE_GPU_VALIDATION: '0', CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16, CARGO_PROFILE_RELEASE_DEBUG: 'false' }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-gpu-win, save-if: true, cache-on-failure: true }
+      - name: run
+        run: |
+          set +e +o pipefail; mkdir -p $HOME/r; : > $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-render --test kept_pictures photoshop
+          Q
+          ( cargo test --locked --release -p bae-render --test kept_pictures photoshop ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          echo DONE >> $HOME/r/log.txt; tail -60 $HOME/r/log.txt
+      - name: result
+        if: always()
+        run: |
+          cd $HOME/r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-psdwin
