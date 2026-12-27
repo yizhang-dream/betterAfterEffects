@@ -1,0 +1,3 @@
+var out=[], D=new Folder("CLIPS"), fs=D.getFiles(); fs.sort(function(a,b){return a.name<b.name?-1:1;});
+for(var i=0;i<fs.length;i++){ var s=decodeURI(fs[i].name)+" | "; try{ var f=app.project.importFile(new ImportOptions(fs[i])); s+=f.duration.toFixed(4)+" s | "+f.frameRate.toFixed(3)+" fps | "+f.width+"x"+f.height+" | v"+(f.hasVideo?1:0)+" a"+(f.hasAudio?1:0); try{var c=app.project.items.addComp("c"+i,640,360,1,30,25),l=c.layers.add(f); s+=" | layer "+l.inPoint.toFixed(3)+"-"+l.outPoint.toFixed(3);}catch(e){s+=" | layer: "+e.message;} }catch(e){ s+="ERROR "+e.message.replace(/[\r\n]+/g," "); } out.push(s); }
+(out.join("\n"));
