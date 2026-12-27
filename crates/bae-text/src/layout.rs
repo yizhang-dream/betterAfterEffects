@@ -1295,6 +1295,38 @@ fn line_end<B: parley::Brush>(
     *kerned * f64::from(run.font_size())
 }
 
+/// How a justified line without spaces fills its box (AE).
+struct Filling {
+    /// How much farther each character is from the next.
+    each: f64,
+    gaps: usize,
+    /// Where the last one begins in the display text.
+    last: usize,
+}
+
+/// The [`Filling`] of `line` with `left` more room.
+fn filling<B: parley::Brush>(line: &parley::Line<'_, B>, text: &str, left: f64) -> Option<Filling> {
+    let bytes = line.text_range();
+    let end = bytes.start + text[bytes.clone()].trim_end().len();
+    if left <= 0. || text[bytes.start..end].contains(char::is_whitespace) {
+        return None;
+    }
+    let mut starts = Vec::new();
+    for run in line.runs() {
+        if run.is_rtl() {
+            return None;
+        }
+        starts.extend(run.clusters().map(|c| c.text_range().start));
+    }
+    starts.retain(|at| *at < end);
+    let gaps = starts.len().checked_sub(1).filter(|gaps| *gaps > 0)?;
+    Some(Filling {
+        each: left / gaps as f64,
+        gaps,
+        last: starts[gaps],
+    })
+}
+
 /// The box `b` without the room its text leaves at each edge; less than none
 /// lets the text out of it (AE).
 fn within(b: Rect, settings: &bae_model::TextBox) -> Rect {
@@ -1989,6 +2021,22 @@ fn shape_paragraph(
             0.0
         };
         let justified_line = paragraph.is_some() && justification.is_justify();
+        // A line without spaces is filled by its characters.
+        let goes_on = matches!(
+            line.break_reason(),
+            parley::BreakReason::Regular | parley::BreakReason::Emergency
+        );
+        let filling = box_width
+            .filter(|_| justified_line && (goes_on || justification == Justification::JustifyAll))
+            .and_then(|room| {
+                let indent = if local_line == 0 {
+                    first_line_indent
+                } else {
+                    0.
+                };
+                filling(&line, &display.text, f64::from(room) - indent - width)
+            });
+        let width = width + filling.as_ref().map_or(0., |f| f.each * f.gaps as f64);
         let (indent, before) = match local_line {
             0 if paragraph.is_some() => (first_line_indent, 0.),
             0 => (p.first_line_indent, before),
@@ -2108,7 +2156,9 @@ fn shape_paragraph(
                         }
                         gx += f64::from(g.advance);
                     }
-                    pen += f64::from(cluster.advance());
+                    let more = filling.as_ref().filter(|f| start < f.last);
+                    let advance = f64::from(cluster.advance()) + more.map_or(0., |f| f.each);
+                    pen += advance;
                     if (bold || italic) && kind == CharKind::Glyph {
                         out.faux.push(Faux {
                             source: src.clone(),
@@ -2124,7 +2174,7 @@ fn shape_paragraph(
                         line: line_index,
                         word,
                         origin,
-                        advance: f64::from(cluster.advance()),
+                        advance,
                         tracking,
                         kern: 0.,
                         rise,

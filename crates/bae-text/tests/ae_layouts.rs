@@ -315,3 +315,33 @@ fn optical_kerning_is_near_after_effects() {
         );
     }
 }
+
+/// A justified line without spaces fills its box by its characters (AE 26.2.1: centres of the
+/// letters of HELLO, Justify All, 60 px in a box of 800 px).
+#[test]
+fn a_line_without_spaces_fills_its_box() {
+    let mut fonts = FontSystem::new();
+    let mut place = |text: &str, justification: &str| {
+        let mut doc = TextDocument::new(text, "ArialMT", 60.);
+        doc.box_position = Some([0., 0.]);
+        doc.box_size = Some([800., 150.]);
+        let count = text.chars().count();
+        doc.edit_paragraphs(0..count, |p| p.justification = justification.into());
+        let layout = layout_text(&mut fonts, &doc);
+        let last = layout.chars.last().unwrap();
+        let from: Vec<f64> = layout.chars.iter().map(|c| c.origin.x).collect();
+        (from, last.origin.x + last.advance)
+    };
+    let (plain, short) = place("HELLO", "justify_last_left");
+    let (all, end) = place("HELLO", "justify_all");
+    assert!((end - 800.).abs() < 0.5, "{end}");
+    // All gaps alike.
+    let each = (800. - short) / 4.;
+    for (i, (all, plain)) in all.iter().zip(&plain).enumerate() {
+        assert!((all - plain - each * i as f64).abs() < 0.1, "{i}: {all}");
+    }
+    // Spaces go first.
+    let (words, _) = place("AB CD", "justify_all");
+    let (apart, _) = place("AB CD", "justify_last_left");
+    assert!((words[1] - apart[1]).abs() < 0.1, "{words:?} {apart:?}");
+}
