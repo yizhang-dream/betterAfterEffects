@@ -2051,7 +2051,10 @@ pub(crate) fn render_job(
     let mut first = None;
     let mut done = 0;
     let mut files = 0;
-    let mut warnings: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = crate::fonts_used::missing_fonts(stage, &job.comp)
+        .iter()
+        .map(|font| missing_font(stage, font))
+        .collect();
     let gpu = renderer.gpu().clone();
     if !gpu_runs_work(&gpu) {
         return Err(gpu_stopped());
@@ -2219,6 +2222,19 @@ pub(crate) fn failed_footage(stage: &Stage, failed: &bae_render::FailedFootage) 
         .replace("{frames}", &bae_render::frame_spans(&failed.frames))
 }
 
+/// The warning for text drawn with another font.
+fn missing_font(stage: &Stage, font: &bae_package::FontUse) -> String {
+    let names = font.users.iter();
+    let layers: Vec<String> = names
+        .map(|layer| bae_motion::query::display_name_of(stage, layer))
+        .collect();
+    tr(FONT_MISSING)
+        .replace("{font}", &font.name)
+        .replace("{layers}", &layers.join(", "))
+}
+
+const FONT_MISSING: &str =
+    "The font “{font}” is not on this computer: another one was drawn (layer {layers})";
 const BARS_MISSING: &str =
     "The file of “{file}” is missing: colour bars were rendered (layer {layers}, frames {frames})";
 const BARS_UNREADABLE: &str = "“{file}” could not be read: colour bars were rendered (layer {layers}, frames {frames}): {why}";
@@ -3900,6 +3916,10 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     (
         BARS_UNREADABLE,
         "“{file}”读不出来，渲染成了彩条（图层 {layers}，第 {frames} 帧）：{why}",
+    ),
+    (
+        FONT_MISSING,
+        "这台电脑没有字体“{font}”，用别的字体画的（图层 {layers}）",
     ),
     ("Duplicate (Render Item)", "复制"),
     ("Duplicate With File Name", "与文件名一起复制"),

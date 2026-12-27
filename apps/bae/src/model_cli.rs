@@ -102,6 +102,9 @@ impl AppModule for ModelCliModule {
                 Ok(project)
             },
         )));
+        app.insert_resource(bae_render::FontCheck(std::sync::Arc::new(
+            bae_ui_motion::fonts_used::missing_fonts,
+        )));
         // Subcommands from other crates word their other messages in the UI
         // language through the app's translation table (`bae render --comp`,
         // #302).

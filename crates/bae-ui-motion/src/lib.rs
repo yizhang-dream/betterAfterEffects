@@ -45,6 +45,7 @@ mod essential_graphics;
 mod expr;
 mod expr_menu;
 mod flowchart;
+pub mod fonts_used;
 pub mod footage_panel;
 mod footage_status;
 mod frame_cost;
