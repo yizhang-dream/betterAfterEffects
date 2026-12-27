@@ -502,13 +502,15 @@ struct Crowd {
     now: usize,
     /// When each undid what they can redo: what the others did before that is
     /// covered again by redo, as it was.
-    undone: [Vec<usize>; 3],
+    undone: [Vec<usize>; 4],
     next: usize,
     /// Who put each prim where, the last one last.
     places: HashMap<i64, Vec<(usize, Option<i64>, usize)>>,
 }
 
-const CROWD: [&str; 3] = ["user:a", "user:b", "agent:claude"];
+/// The last is another agent of the same name, in the app of the second: they
+/// share a sublayer.
+const CROWD: [&str; 4] = ["user:a", "user:b", "agent:claude", "agent:claude"];
 
 fn proposal() -> SublayerId {
     SublayerId::new("agent/claude").unwrap()
@@ -550,7 +552,11 @@ impl Crowd {
 
     /// All prims by the number they were given when made.
     fn seen(&self) -> BTreeMap<i64, Seen> {
-        let stage = &self.stages[0];
+        self.seen_at(0)
+    }
+
+    fn seen_at(&self, at: usize) -> BTreeMap<i64, Seen> {
+        let stage = &self.stages[at];
         let number = |path: &PrimPath| match stage.prim(path)?.value("n") {
             Some(Value::Int(n)) => Some(*n),
             _ => None,
@@ -613,7 +619,7 @@ impl Crowd {
 
     /// One random edit by `who`.
     fn edit(&mut self, who: usize, rng: &mut Rng) {
-        let seen = self.seen();
+        let seen = self.seen_at(Self::at(who));
         let word = self.new_word(who);
         let pick = |rng: &mut Rng| {
             let at = rng.below(seen.len().max(1));
@@ -679,12 +685,12 @@ impl Crowd {
             }
         };
         if std::env::var("APART_SEED").is_ok() {
-            println!("{} does {commands:?}", CROWD[who]);
+            println!("{who} {} does {commands:?}", CROWD[who]);
         }
         self.writers.insert(text, (who, self.now));
         self.undone[who].clear();
         let stage = &mut self.stages[Self::at(who)];
-        let own = if who == 2 { proposal() } else { root() };
+        let own = if who >= 2 { proposal() } else { root() };
         stage.set_edit_target(&own).unwrap();
         let author = AuthorId::new(CROWD[who]).unwrap();
         let commands = commands.into_iter();
@@ -699,6 +705,31 @@ impl Crowd {
         });
         done.unwrap_or_else(|e| panic!("{e}"));
         stage.set_edit_target(&root()).unwrap();
+    }
+
+    fn undo_or_redo(&mut self, who: usize, undo: bool) -> bool {
+        let author = AuthorId::new(CROWD[who]).unwrap();
+        let stage = &mut self.stages[Self::at(who)];
+        let done = match undo {
+            true => stage.undo(&author),
+            false => stage.redo(&author),
+        };
+        if std::env::var("APART_SEED").is_ok() {
+            let what = if undo { "undoes" } else { "redoes" };
+            println!("step {}: {who} {} {what} -> {done:?}", self.now, CROWD[who]);
+        }
+        done.is_some()
+    }
+
+    /// Who opens the project now sees what is on the screen of the others.
+    fn opens_the_same(&self) {
+        let layers = self.stages[0].sublayers().map(|l| {
+            let all = l.export_snapshot().unwrap();
+            bae_model::Sublayer::from_snapshot(l.id().clone(), &all).unwrap()
+        });
+        let anew = Stage::from_sublayers(layers.collect()).unwrap();
+        let text = |s: &Stage| serde_json::to_string(&s.flatten()).unwrap();
+        assert_eq!(text(&anew), text(&self.stages[0]), "opened anew");
     }
 
     /// What `who`'s undo or redo took away of what the others did after `since`.
@@ -736,21 +767,24 @@ impl Crowd {
     }
 }
 
-/// Two people and an agent edit, undo and redo as it comes: nobody's undo
-/// takes away what another of them did last, and all see the same.
+fn seeds(all: std::ops::RangeInclusive<u64>) -> std::ops::RangeInclusive<u64> {
+    let one = std::env::var("APART_SEED").ok();
+    let one = one.and_then(|s| s.parse().ok());
+    one.map_or(all, |s| s..=s)
+}
+
+/// Two people and two agents of one name edit, undo and redo as it comes:
+/// nobody's undo takes away what another of them did last, and all see the same.
 #[test]
 fn nobodys_undo_takes_away_what_another_did() {
     let mut lost = Vec::new();
     let mut undone = 0;
-    let only = std::env::var("APART_SEED")
-        .ok()
-        .and_then(|s| s.parse().ok());
-    let seeds = only.map_or(1..=60, |s: u64| s..=s);
-    for seed in seeds {
+    for seed in seeds(1..=100) {
         let mut rng = Rng::new(seed);
         let mut crowd = Crowd::new();
+        let crew = 3 + rng.below(2);
         for step in 0..60 {
-            let who = rng.below(3);
+            let who = rng.below(crew);
             let what = rng.below(8);
             crowd.now = step;
             if what > 2 {
@@ -759,18 +793,10 @@ fn nobodys_undo_takes_away_what_another_did() {
                 continue;
             }
             let before = crowd.seen();
-            let author = AuthorId::new(CROWD[who]).unwrap();
-            let stage = &mut crowd.stages[Crowd::at(who)];
-            let done = match what {
-                0 | 1 => stage.undo(&author),
-                _ => stage.redo(&author),
-            };
-            undone += usize::from(done.is_some());
-            if std::env::var("APART_SEED").is_ok_and(|s| s == seed.to_string()) {
-                println!("step {step}: {} {what} -> {done:?}", CROWD[who]);
-            }
+            let done = crowd.undo_or_redo(who, what < 2);
+            undone += usize::from(done);
             crowd.exchange(&format!("seed {seed}, step {step}"));
-            let since = match (what, done.is_some()) {
+            let since = match (what, done) {
                 (_, false) => 0,
                 (0 | 1, _) => {
                     crowd.undone[who].push(step);
@@ -789,4 +815,192 @@ fn nobodys_undo_takes_away_what_another_did() {
         lost.is_empty(),
         "{n} things lost in {undone} undone or redone:\n{shown}"
     );
+}
+
+/// The same with each hearing of the other's only now and then: all see the
+/// same again after every exchange, also who opens the project then.
+#[test]
+fn all_see_the_same_after_undoing_apart() {
+    for seed in seeds(1..=100) {
+        let mut rng = Rng::new(seed);
+        let mut crowd = Crowd::new();
+        for step in 0..80 {
+            let who = rng.below(4);
+            crowd.now = step;
+            match rng.below(9) {
+                what @ 0..=2 => _ = crowd.undo_or_redo(who, what < 2),
+                3 => {
+                    crowd.exchange(&format!("seed {seed}, step {step}"));
+                    crowd.opens_the_same();
+                }
+                _ => crowd.edit(who, &mut rng),
+            }
+        }
+        crowd.exchange(&format!("seed {seed}, at the end"));
+        crowd.opens_the_same();
+    }
+}
+
+/// One property of one layer, edited by three in one app, who undo and redo in
+/// any order, also single steps out of the middle: it is always as if the steps
+/// that are undone had never been.
+#[test]
+fn an_undone_step_might_never_have_been() {
+    #[derive(Clone)]
+    struct Step {
+        who: usize,
+        /// What it wrote: the part and what of it.
+        part: usize,
+        wrote: Option<f64>,
+        live: bool,
+        id: u64,
+        /// It took this one of the agent's back.
+        took: Option<usize>,
+    }
+    for seed in seeds(1..=300) {
+        let mut rng = Rng::new(seed);
+        let reg = CommandRegistry::with_builtins();
+        let mut stage = Stage::new();
+        let who = ["user:a", "user:b", "agent:claude"].map(|w| AuthorId::new(w).unwrap());
+        let layer = json!({"path": "/one", "prim_type": "Layer"});
+        reg.execute(&mut stage, &who[0], "prim.create", layer)
+            .unwrap();
+        stage.clear_undo();
+        let mut steps: Vec<Step> = Vec::new();
+        // What each can redo, the next one last; the steps as they are in `steps`.
+        let mut undone: [Vec<usize>; 3] = Default::default();
+        for step in 0..60 {
+            let me = rng.below(3);
+            let mine = |s: &Step| s.who == me && s.live;
+            match rng.below(9) {
+                0 | 1 => {
+                    let last = steps.iter().rposition(mine);
+                    assert_eq!(stage.undo(&who[me]).is_some(), last.is_some());
+                    if let Some(last) = last {
+                        steps[last].live = false;
+                        undone[me].push(last);
+                        if let Some(took) = steps[last].took {
+                            steps[took].live = true;
+                            steps[took].who = 2;
+                        }
+                    }
+                }
+                2 => {
+                    let next = undone[me].pop();
+                    let took = next.and_then(|next| steps[next].took);
+                    let there = took.is_none_or(|took| steps[took].live);
+                    let done = stage.redo(&who[me]).is_some();
+                    assert_eq!(done, next.is_some() && there);
+                    if let Some(next) = next.filter(|_| there) {
+                        steps[next].live = true;
+                    }
+                    if let Some(took) = took.filter(|_| there) {
+                        steps[took].live = false;
+                        steps[took].who = 3;
+                    }
+                }
+                // One of the agent's is taken back by the second.
+                3 => {
+                    let agents: Vec<usize> = (0..steps.len())
+                        .filter(|i| steps[*i].who == 2 && steps[*i].live)
+                        .collect();
+                    if let Some(&at) = agents.get(rng.below(agents.len().max(1))) {
+                        let id = steps[at].id;
+                        assert!(stage.undo_step(&who[1], &who[2], id).is_some());
+                        assert!(stage.undo_step(&who[1], &who[2], id).is_none());
+                        steps[at].live = false;
+                        steps[at].who = 3;
+                        steps.push(Step {
+                            who: 1,
+                            part: 9,
+                            wrote: None,
+                            live: true,
+                            id: 0,
+                            took: Some(at),
+                        });
+                        undone[1].clear();
+                    }
+                }
+                _ => {
+                    let v = f64::from(step);
+                    let part = rng.below(4);
+                    let now = |steps: &[Step]| {
+                        let last = steps.iter().rfind(|s| s.live && s.part == part);
+                        last.and_then(|s| s.wrote)
+                    };
+                    let removes = part == 3 && now(&steps).is_some() && rng.below(2) == 0;
+                    let time = [10, 20][part % 2];
+                    let at = json!({"path": "/one", "attr": "x", "time": time});
+                    let key = serde_json::to_value(Keyframe::linear(Value::Float(v))).unwrap();
+                    let (id, params) = match part {
+                        0 => (
+                            "attr.set",
+                            json!({"path": "/one", "attr": "x", "value": {"type": "float", "value": v}}),
+                        ),
+                        1 => (
+                            "attr.set_expression",
+                            json!({"path": "/one", "attr": "x", "source": v.to_string()}),
+                        ),
+                        _ if removes => ("key.remove", at),
+                        _ => {
+                            let mut set = at;
+                            set["keyframe"] = key;
+                            ("key.set", set)
+                        }
+                    };
+                    reg.execute(&mut stage, &who[me], id, params).unwrap();
+                    steps.push(Step {
+                        who: me,
+                        part,
+                        wrote: (!removes).then_some(v),
+                        live: true,
+                        id: stage.undo_steps(&who[me]).last().unwrap(),
+                        took: None,
+                    });
+                    undone[me].clear();
+                }
+            }
+            let expected = [0, 1, 2, 3].map(|part| {
+                let last = steps.iter().rfind(|s| s.live && s.part == part);
+                last.and_then(|s| s.wrote)
+            });
+            let prim = stage.prim(&p("/one")).unwrap();
+            let is = prim.attr("x").cloned().unwrap_or_default();
+            let key = |t| is.keyframes.get(&Time(t))?.value.as_f64();
+            let value = is.value.as_ref().and_then(Value::as_f64);
+            let expression = is.expression.as_ref().map(|e| e.source.parse().unwrap());
+            let is = [value, expression, key(10), key(20)];
+            assert_eq!(is, expected, "seed {seed}, step {step}");
+        }
+    }
+}
+
+/// A step of the agent the user takes back from the middle: a step of the user,
+/// whose undo gives it back, and that the agent cannot redo.
+#[test]
+fn a_step_taken_out_is_a_step_of_who_took_it() {
+    let mut two = Two::new(1);
+    let [a, b] = [0, 1].map(|who| AuthorId::new(WHO[who]).unwrap());
+    two.run(1, "attr.set", set("opacity", 1.0));
+    let step = two.stages[0].undo_steps(&b).last().unwrap();
+    two.run(1, "attr.set", set("rotation", 1.0));
+    two.run(0, "attr.set", set("x", 1.0));
+    let event = two.stages[0].undo_step(&a, &b, step).unwrap();
+    assert_eq!(event.author.as_ref(), Some(&a));
+    assert_eq!(two.number("/c/one", "opacity"), None);
+    assert_eq!(two.number("/c/one", "rotation"), Some(1.0));
+    assert_eq!(two.stages[0].undo_label(&a), Some("Set Value"));
+    assert!(!two.stages[0].can_redo(&b));
+    two.undo(0);
+    assert_eq!(two.number("/c/one", "opacity"), Some(1.0));
+    assert_eq!(two.number("/c/one", "x"), Some(1.0));
+    // It is the agent's again, where it was among its steps.
+    assert_eq!(two.stages[0].undo_steps(&b).next(), Some(step));
+    two.redo(0);
+    assert_eq!(two.number("/c/one", "opacity"), None);
+    two.undo(0);
+    two.undo(1);
+    assert_eq!(two.number("/c/one", "rotation"), None);
+    two.undo(1);
+    assert_eq!(two.number("/c/one", "opacity"), None);
 }
