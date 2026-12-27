@@ -101,11 +101,13 @@ impl TimelinePanel {
                     color::TIMELINE_BG
                 },
             );
-            p.hline(
-                rect.x_range(),
-                rect.bottom() - 0.5,
-                Stroke::new(1.0, color::SEPARATOR),
-            );
+            if !matches!(row.kind, RowKind::Waveform { line } if line + 1 < WAVEFORM_ROWS) {
+                p.hline(
+                    rect.x_range(),
+                    rect.bottom() - 0.5,
+                    Stroke::new(1.0, color::SEPARATOR),
+                );
+            }
         }
         let base = ui.id().with((layer.as_str(), row.depth, row_key(row)));
         let rid = |s: &str| base.with(s);
@@ -295,9 +297,27 @@ impl TimelinePanel {
                     })
                     .is_some_and(|source| unavailable.contains_key(&source));
                 paint_layer_type(ui.painter(), stage, layer, icon_c, missing);
+                // AE: a guide layer's mark comes after the type, and the name
+                // moves over for it.
+                let guide = bool_attr(stage, layer, "guide");
+                if guide {
+                    let mark = Rect::from_center_size(
+                        pos2(icon_c.x + GUIDE_MARK_W + 1.0, cy),
+                        vec2(GUIDE_MARK_W, ROW_H),
+                    );
+                    paint_guide_mark(ui.painter(), mark.center());
+                    let tip = tr("Guide Layer");
+                    ui.interact(mark, rid("guide"), Sense::hover())
+                        .on_hover_text(tip)
+                        .labeled(
+                            egui::WidgetType::Image,
+                            &bae_ui::a11y::context(&[&layer_ctx, tip]),
+                        );
+                }
+                let name_left = if guide { 19.0 + GUIDE_MARK_W } else { 19.0 };
                 // Double-click opens a precomp or renames an ordinary layer.
                 let name_rect = Rect::from_min_max(
-                    pos2(l + cols.x(Column::Name) + 19.0, rect.top()),
+                    pos2(l + cols.x(Column::Name) + name_left, rect.top()),
                     pos2(l + cols.right(Column::Name) - 2.0, rect.bottom()),
                 );
                 let name = query::display_name_of(stage, layer);
@@ -686,21 +706,33 @@ impl TimelinePanel {
                     self.layer_markers_ui(graph_ui, cx, session, info, axis, layer, rect);
                 }
             }
-            RowKind::Waveform => {
+            RowKind::Waveform { line } => {
+                if line + 1 < WAVEFORM_ROWS && !last_visible {
+                    return;
+                }
+                let top = rect.top() - *line as f32 * ROW_H;
+                let area = Rect::from_min_size(
+                    pos2(graph.left(), top),
+                    vec2(graph.width(), WAVEFORM_ROWS as f32 * ROW_H),
+                );
                 ui.painter().text(
-                    pos2(l + cols.x(Column::Name) + 14.0, cy),
+                    pos2(
+                        l + cols.x(Column::Name) + row.depth as f32 * 14.0 + 12.0,
+                        area.center().y,
+                    ),
                     Align2::LEFT_CENTER,
                     tr("Waveform"),
                     theme::body(),
                     color::TEXT,
                 );
+                // (On the time graph's side: what `ui` paints ends before it.)
                 self.waveforms.draw(
-                    ui,
+                    graph_ui,
                     stage,
                     layer,
                     axis,
-                    graph,
-                    color::TEXT,
+                    area,
+                    waveform::tint(stage, layer),
                     self.display.rectified,
                 );
             }
@@ -734,8 +766,12 @@ impl TimelinePanel {
                     let times = self.closed_group_keys(stage, layer, id);
                     let graph = Rect::from_min_max(pos2(axis.left, rect.top()), rect.max);
                     let p = graph_ui.painter().with_clip_rect(graph);
+                    let mut drawn = None;
                     for t in times.iter() {
-                        p.circle_filled(pos2(axis.x(*t), cy), 2.5, color::TEXT_DIM);
+                        let x = axis.x(*t);
+                        if graph.x_range().expand(3.0).contains(x) && keys::apart(&mut drawn, x) {
+                            p.circle_filled(pos2(x, cy), 2.5, color::TEXT_DIM);
+                        }
                     }
                     #[cfg(test)]
                     self.last_summary.push((id.clone(), times.to_vec()));
@@ -2080,6 +2116,27 @@ pub(super) fn parent_params(
         "keep_transform": !mods.alt,
         "move_to_parent": mods.shift && parent.is_some(),
     })
+}
+
+/// Room for a guide layer's mark between its type and its name.
+const GUIDE_MARK_W: f32 = 16.0;
+
+/// A guide layer's mark: two upright and two level guides that cross, in whole
+/// pixels.
+fn paint_guide_mark(painter: &egui::Painter, c: egui::Pos2) {
+    use egui::emath::GuiRounding as _;
+    let ppp = painter.ctx().pixels_per_point();
+    let square = Rect::from_center_size(c, vec2(11.0, 11.0)).round_to_pixels(ppp);
+    let (min, across) = (square.min, square.width());
+    for at in [3.0, 7.0] {
+        for (from, size) in [
+            (vec2(at, 0.0), vec2(1.0, across)),
+            (vec2(0.0, at), vec2(across, 1.0)),
+        ] {
+            let line = Rect::from_min_size(min + from, size).round_to_pixels(ppp);
+            painter.rect_filled(line, 0.0, color::GUIDE_LAYER);
+        }
+    }
 }
 
 /// The layer's type as AE 26 shows it before the name: T for text, a star for

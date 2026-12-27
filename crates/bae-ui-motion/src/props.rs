@@ -379,6 +379,21 @@ fn shape_nodes(stage: &Stage, parent: &PrimPath, layer: &PrimPath, out: &mut Vec
     }
 }
 
+/// Audio > Waveform: open, it is followed by the drawing
+/// ([`is_waveform`]), which is no property.
+pub(crate) fn waveform(layer: &PrimPath) -> Node {
+    Node::Group {
+        id: format!("{layer}#waveform"),
+        label: tr("Waveform").to_owned(),
+        children: Vec::new(),
+    }
+}
+
+/// Whether the group `id` is a layer's [`waveform`].
+pub(crate) fn is_waveform(id: &str) -> bool {
+    id.ends_with("#waveform")
+}
+
 /// The full property tree under a layer.
 pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
     let kind = query::layer_kind(stage, layer).unwrap_or_default();
@@ -511,12 +526,17 @@ pub(crate) fn layer_tree(stage: &Stage, layer: &PrimPath) -> Vec<Node> {
         out.push(Node::Group {
             id: format!("{layer}#audio"),
             label: tr("Audio").to_owned(),
-            children: vec![prop(stage, layer, "audio:levels", false)],
+            children: vec![prop(stage, layer, "audio:levels", false), waveform(layer)],
         });
     }
     // A data layer (JSON, CSV, TSV, mgJSON footage): its values (AE: after
     // Audio).
     out.extend(data_node(stage, layer));
+    // Sound alone has no place in the picture (AE). What a project set there
+    // before stays in it.
+    if kind == "audio" {
+        return out;
+    }
     out.push(Node::Group {
         id: format!("{layer}#transform"),
         label: tr("Transform").to_owned(),

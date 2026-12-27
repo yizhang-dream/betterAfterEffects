@@ -149,6 +149,12 @@ fn is_own(def: &EffectDef, param: &EffectParamDef) -> bool {
     def.plugin.is_some() && param.flags.custom_ui
 }
 
+/// An AE plug-in's effect, not one of BAE's own.
+fn is_ae_plugin(def: &EffectDef) -> bool {
+    let plugin = def.plugin.as_ref();
+    plugin.is_some_and(|p| p.id == bae_aex::catalog::OWNER)
+}
+
 /// Colorama's Output Cycle row, which twirls AE's colour wheel open.
 fn is_output_cycle(def: &EffectDef, param: &EffectParamDef) -> bool {
     def.match_name == "APC Colorama" && param.id == 12
@@ -1275,23 +1281,26 @@ fn param_row(
         .unwrap_or_default();
     // A layer's source menu (Source, Masks, Effects & Masks): its id, the
     // chosen option and the options.
+    // AE plug-ins do not know of it: their definitions lack it, AE shows it all the same.
     let source_menu = matches!(param.kind, ParamKind::Layer)
-        .then(|| def.param(bae_effects::layer_stage_id(param.id)))
-        .flatten()
-        .and_then(|p| match &p.kind {
-            ParamKind::Popup { options } => {
-                let attr = param_attr(p.id);
-                let current = common::current_value(eval.get(stage), stage, effect, &attr, now)
-                    .or_else(|| p.default.clone())
-                    .and_then(|v| match v {
-                        Value::Int(n) => Some(n),
-                        _ => None,
-                    })
-                    .unwrap_or(1);
-                Some((p.id, current, options.clone()))
-            }
-            _ => None,
-        });
+        .then(|| {
+            let id = bae_effects::layer_stage_id(param.id);
+            let (options, first) = match def.param(id).map(|p| (&p.kind, &p.default)) {
+                Some((ParamKind::Popup { options }, first)) => (options.clone(), first.clone()),
+                None if is_ae_plugin(def) => {
+                    let all = ["Source", "Masks", "Effects & Masks"];
+                    (all.map(str::to_owned).to_vec(), None)
+                }
+                _ => return None,
+            };
+            let set = common::current_value(eval.get(stage), stage, effect, &param_attr(id), now);
+            let current = match set.or(first) {
+                Some(Value::Int(n)) => n,
+                _ => 1,
+            };
+            Some((id, current, options))
+        })
+        .flatten();
     let mut stage_choice = None;
     let lumetri = def.match_name == "ADBE Lumetri";
     // Lumetri's custom controls open under their row (AE twirls them too).

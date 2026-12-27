@@ -988,6 +988,17 @@ impl bae_script::ScriptApplication for Desktop {
         serves.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    fn parameter_set(
+        &self,
+        stage: &Stage,
+        effect: &PrimPath,
+        attr: &str,
+        time: bae_model::Time,
+    ) -> Result<Vec<Value>> {
+        let folder = || Some(self.0.project.get()?.parent()?.to_owned());
+        bae_aex::effect::dialog::answer_script(stage, effect, attr, time, folder)
+    }
+
     fn render_samples(
         &self,
         stage: &Stage,

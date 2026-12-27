@@ -67,6 +67,25 @@ BAE_PAGES = [
                 "带安装程序的插件（蓝宝石、Red Giant）要用它的安装程序装，只拷文件不行。",
         },
     ),
+    # New versions of BAE (`apps/bae/src/updates.rs`).
+    (
+        "updates", "Updates", "更新",
+        'Item::Group("New Versions", &['
+        'Item::P(b("updates.check_automatically", "Check for new versions automatically", true)), '
+        'Item::P(b("updates.install_automatically", "Download new versions and install them when BAE quits, without asking", false)'
+        '.when(When::On("updates.check_automatically")).indent()), '
+        'Item::Row(&[Item::Button("updates.check_now", "Check Now"), Item::Info("", "<UpdateStatus>")])]), '
+        'Item::Info("This version:", "<Version>"), Item::Info("Last checked:", "<LastChecked>")',
+        {
+            "New Versions": "新版本",
+            "Check for new versions automatically": "自动检查新版本",
+            "Download new versions and install them when BAE quits, without asking":
+                "自动下载并安装：不再询问，退出 BAE 时换好",
+            "Check Now": "现在检查",
+            "This version:": "当前版本：",
+            "Last checked:": "上次检查：",
+        },
+    ),
 ]
 
 # BAE's own groups (not in AE), last on their page. File Association: which

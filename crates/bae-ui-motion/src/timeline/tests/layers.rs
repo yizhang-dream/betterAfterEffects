@@ -1686,3 +1686,34 @@ fn shape_items_and_text_animators_have_an_eye() {
         h.frame(&mut tl, Vec::new(), Modifiers::NONE);
     }
 }
+
+/// AE: a guide layer has a mark between its type and its name, which moves
+/// over for it; a screen reader hears it.
+#[test]
+fn a_guide_layer_has_its_mark_before_the_name() {
+    let mut h = H::new();
+    let layer = h.layer.clone();
+    let name = query::display_name_of(&h.stage, &layer);
+    h.painted_text = Some(Vec::new());
+    let name_at = |h: &mut H, tl: &mut TimelinePanel| {
+        h.frame(tl, Vec::new(), Modifiers::NONE);
+        let shown = |s: &str| s == name || s == format!("[{name}]");
+        let text = h.painted_text.as_ref().unwrap();
+        text.iter().find(|(s, _)| shown(s)).unwrap().1.left()
+    };
+    let heard = |h: &mut H, tl: &mut TimelinePanel| {
+        let labels = h.labels(tl);
+        labels
+            .iter()
+            .any(|l| l.contains(&name) && l.ends_with(bae_ui::tr("Guide Layer")))
+    };
+    let mut tl = h.bars();
+    let plain = name_at(&mut h, &mut tl);
+    assert!(!heard(&mut h, &mut tl));
+    h.run(
+        "attr.set",
+        json!({"path": layer, "attr": "guide", "value": {"type": "bool", "value": true}}),
+    );
+    assert_eq!(name_at(&mut h, &mut tl) - plain, 16.0);
+    assert!(heard(&mut h, &mut tl));
+}

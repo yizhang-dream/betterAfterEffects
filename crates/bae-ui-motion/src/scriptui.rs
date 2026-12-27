@@ -249,7 +249,8 @@ impl bae_ui::DialogHost for Host {
             }
             let root = shown(&window);
             let title = label(root);
-            let id = egui::Id::new(("scriptui", window.id));
+            // (A script opens one window after another, each with a size of its own.)
+            let id = egui::Id::new(("scriptui", window.id, root["id"].as_u64()));
             match root["type"].as_str() {
                 Some("dialog") => {
                     let result =
@@ -260,10 +261,13 @@ impl bae_ui::DialogHost for Host {
                 }
                 Some("palette" | "window") => {
                     let mut open = true;
-                    egui::Window::new(title)
-                        .id(id)
-                        .open(&mut open)
-                        .show(ctx, |ui| draw_window(ui, cx, &window));
+                    let mut frame = egui::Window::new(title).id(id).open(&mut open);
+                    // As large as the script made it, as in AE.
+                    let size = pair(&root["size"]).filter(|s| s.x > 0. && s.y > 0.);
+                    if let Some(size) = size {
+                        frame = frame.default_size(size);
+                    }
+                    frame.show(ctx, |ui| draw_window(ui, cx, &window));
                     if !open && !waits {
                         send(cx, &window, json!({"close": true}));
                     }
@@ -436,6 +440,55 @@ fn pair(v: &Value) -> Option<egui::Vec2> {
     Some(egui::vec2(v[0].as_f64()? as f32, v[1].as_f64()? as f32))
 }
 
+/// How far below its top edge a panel with a title has its frame, and where its controls are
+/// counted from in one that has a frame (AE 26.2.1 on a Mac).
+const TITLE: f32 = 10.;
+const INSIDE: f32 = 2.;
+
+/// A panel's frame over `rect`, its title in a gap of the top line.
+fn panel_frame(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    title: egui::WidgetText,
+    fill: egui::Color32,
+    stroke: egui::Stroke,
+) {
+    let around = |clip: egui::Rect| {
+        let clip = ui.clip_rect().intersect(clip);
+        ui.painter().with_clip_rect(clip).rect(
+            rect,
+            look::PANEL_RADIUS,
+            fill,
+            stroke,
+            egui::StrokeKind::Inside,
+        );
+    };
+    if title.is_empty() {
+        return around(rect);
+    }
+    let wide = f32::INFINITY;
+    let galley = title.into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        wide,
+        egui::TextStyle::Body,
+    );
+    let at = egui::pos2(rect.left() + 12., rect.top() - galley.size().y / 2.);
+    let gap = (at.x - 5.)..=(at.x + galley.size().x + 5.);
+    let line = rect.top() + stroke.width.max(1.) + 1.;
+    let (top, end) = (rect.top()..=line, rect.right());
+    around(egui::Rect::from_x_y_ranges(
+        rect.left()..=*gap.start(),
+        top.clone(),
+    ));
+    around(egui::Rect::from_x_y_ranges(gap.end().min(end)..=end, top));
+    around(egui::Rect::from_x_y_ranges(
+        rect.x_range(),
+        line..=rect.bottom(),
+    ));
+    ui.painter().galley(at, galley, ui.visuals().text_color());
+}
+
 /// An image at its own size, centered in `rect` and clipped to it, as ScriptUI
 /// draws icons.
 fn picture(ui: &egui::Ui, rect: egui::Rect, texture: &egui::TextureHandle, tint: egui::Color32) {
@@ -550,8 +603,15 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     if node["flow"] == false {
                         // No layout reached this container: children sit at their
                         // bounds, from its top-left corner, clipped to it.
+                        let titled = node["type"] == "panel" && !text.is_empty();
+                        let framed = node["border"] == true;
+                        let top = if titled { TITLE } else { 0. };
+                        let inside = match framed {
+                            true => egui::vec2(INSIDE, if titled { TITLE + 1. } else { INSIDE }),
+                            false => egui::vec2(0., top),
+                        };
                         let place = |c: &Value| {
-                            let at = pair(&c["at"])?.to_pos2();
+                            let at = pair(&c["at"])?.to_pos2() + inside;
                             Some(egui::Rect::from_min_size(at, pair(&c["size"])?))
                         };
                         let extent = children
@@ -560,24 +620,10 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                             .fold(egui::Vec2::ZERO, |e, r| e.max(r.max.to_vec2()));
                         let (rect, _) =
                             ui.allocate_exact_size(size.unwrap_or(extent), egui::Sense::hover());
-                        ui.painter().rect(
-                            rect,
-                            look::PANEL_RADIUS,
-                            fill,
-                            stroke,
-                            egui::StrokeKind::Inside,
-                        );
-                        if node["type"] == "panel" && !text.is_empty() {
-                            let color =
-                                color(&node["foreground"]).unwrap_or(ui.visuals().text_color());
-                            ui.painter().text(
-                                rect.left_top() + egui::vec2(8., 0.),
-                                egui::Align2::LEFT_TOP,
-                                text,
-                                egui::FontId::default(),
-                                color,
-                            );
-                        }
+                        let mut frame = rect;
+                        frame.min.y = (rect.top() + top).min(rect.bottom());
+                        let title = if titled { rich(text) } else { rich("") };
+                        panel_frame(ui, frame, title.into(), fill, stroke);
                         let clip = ui.clip_rect().intersect(rect);
                         for child in children {
                             let Some(r) = place(child) else { continue };
@@ -741,7 +787,12 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     response = Some(r);
                 }
                 "statictext" => {
-                    response = Some(ui.label(rich(text)));
+                    // One line, unless the script asks for more (AE).
+                    let label = egui::Label::new(rich(text));
+                    response = Some(ui.add(match node["multiline"] == true {
+                        true => label,
+                        false => label.extend(),
+                    }));
                 }
                 "edittext" => {
                     let mut value = text.to_owned();
