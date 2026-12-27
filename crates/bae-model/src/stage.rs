@@ -2016,14 +2016,42 @@ impl Transaction<'_> {
                 self.record_cover(&target, &path, &attr)?;
             }
         }
-        if target.is_agent_proposal()
-            && !matches!(op, Op::SetAttr { .. })
-            && let Some((path, attr)) = edited_attr(&op)
-        {
-            let (path, attr) = (path.clone(), attr.to_owned());
-            self.begin_as_shown(&target, &path, &attr)?;
+        let part = match &op {
+            Op::SetAttr { .. } => None,
+            op => edited_attr(op).filter(|_| target.is_agent_proposal()),
+        };
+        let Some((path, attr)) = part.map(|(p, a)| (p.clone(), a.to_owned())) else {
+            return self.apply_to(&target, op);
+        };
+        self.begin_as_shown(&target, &path, &attr)?;
+        self.apply_to(&target, op)?;
+        if !self.has_attr(&target, &path, &attr) {
+            self.clear_below(&target, &path, &attr)?;
         }
-        self.apply_to(&target, op)
+        Ok(())
+    }
+
+    fn has_attr(&self, sublayer: &SublayerId, path: &PrimPath, attr: &str) -> bool {
+        let layer = self.stage.sublayers.get(sublayer);
+        layer.is_some_and(|l| l.attr(path, attr).is_some())
+    }
+
+    /// An agent took away the last of what is said about the attribute: that
+    /// there is nothing cannot be said in its own `proposal`, so the weaker
+    /// sublayers it may write say nothing about it either.
+    fn clear_below(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
+        let below = self.stage.layer_stack().iter();
+        let below = below.skip_while(|id| *id != proposal).skip(1);
+        let below = below.filter(|id| self.has_attr(id, path, attr) && self.may_write(id));
+        for id in below.cloned().collect::<Vec<_>>() {
+            let clear = Op::SetAttr {
+                path: path.clone(),
+                attr: attr.to_owned(),
+                spec: None,
+            };
+            self.apply_to(&id, clear)?;
+        }
+        Ok(())
     }
 
     /// An edit of a part of what a weaker sublayer says about the attribute (one
@@ -2170,16 +2198,12 @@ impl Transaction<'_> {
     /// agent also what the sublayers below its own say, if it may: it cannot
     /// say in its own that there is nothing.
     pub fn clear_attr(&mut self, path: &PrimPath, attr: &str) -> Result<()> {
-        let has = |tx: &Self, id: &SublayerId| {
-            let layer = tx.stage.sublayers.get(id);
-            layer.is_some_and(|l| l.attr(path, attr).is_some())
-        };
         let mut holders = Vec::new();
         if self.takes_over {
             let above = self.stage.layer_stack().iter();
             holders = above
                 .take_while(|id| **id != self.target)
-                .filter(|id| has(self, id))
+                .filter(|id| self.has_attr(id, path, attr))
                 .cloned()
                 .collect();
             let may = |id: &SublayerId| id.is_agent_proposal() && self.may_write(id);
@@ -2197,12 +2221,9 @@ impl Transaction<'_> {
         }
         let target = self.target.clone();
         if target.is_agent_proposal() {
-            let below = self.stage.layer_stack().iter();
-            let below = below.skip_while(|id| **id != target).skip(1);
-            let below = below.filter(|id| has(self, id) && self.may_write(id));
-            holders.extend(below.cloned());
+            self.clear_below(&target, path, attr)?;
         }
-        holders.extend(has(self, &target).then_some(target));
+        holders.extend(self.has_attr(&target, path, attr).then_some(target));
         for id in &holders {
             let (path, attr) = (path.clone(), attr.to_owned());
             let spec = None;
