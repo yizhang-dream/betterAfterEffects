@@ -71,9 +71,9 @@ pub(super) fn custom_data(param: &str, v: &Value) -> Result<Vec<u8>> {
         // As BAE 0.2.0 kept a palette.
         ("APC Colorama-0012", Value::Bytes(b)) if b.first() == Some(&b'[') => colorama_data(b),
         (liquify::PARAM, Value::FloatList(n)) => liquify::data(n),
-        ("ADBE MESH WARP-0004", Value::Bytes(b)) => mesh_warp::is_aes(b).then(|| b.clone()),
+        ("ADBE MESH WARP-0004", Value::Bytes(b)) => mesh_warp::is_aes(b).then(|| b.to_vec()),
         ("Cryptomatte-0001" | "EXtractoR-0013", v) => exr_effects::encode(param, v),
-        (_, Value::Bytes(b)) => Some(b.clone()),
+        (_, Value::Bytes(b)) => Some(b.to_vec()),
         _ => None,
     };
     data.ok_or_else(|| format_error(format!("effect data {param}")))
@@ -1013,13 +1013,13 @@ mod tests {
     #[test]
     fn a_palette_kept_as_json_is_written_as_ae_keeps_it() {
         let json = b"[[0.25,0.2,0.0,0.4,1.0],[0.5,1.0,1.0,0.0,0.5]]".to_vec();
-        let data = custom_data("APC Colorama-0012", &Value::Bytes(json)).unwrap();
+        let data = custom_data("APC Colorama-0012", &Value::Bytes(json.into())).unwrap();
         assert_eq!(data.len(), 520);
         assert_eq!(data[..8], [0, 0, 0x40, 0, 0xff, 0x33, 0, 0x66]);
         assert_eq!(data[8..16], [0, 0, 0x80, 0, 0x80, 0xff, 0xff, 0]);
         assert_eq!(data[16..512], [0; 496]);
         assert_eq!(data[512..], [0, 0, 0, 2, 0, 0, 0, 0]);
-        let own = Value::Bytes(data.clone());
+        let own = Value::Bytes(data.clone().into());
         assert_eq!(custom_data("APC Colorama-0012", &own).unwrap(), data);
     }
 
@@ -1087,7 +1087,7 @@ mod tests {
         assert_eq!(curves_data(&[0., 0.5]), None);
         // A pencil level of a sixth channel.
         assert_eq!(curves_data(&point(10., 0.5)), None);
-        assert!(custom_data("ADBE MESH WARP-0004", &Value::Bytes(vec![1])).is_err());
+        assert!(custom_data("ADBE MESH WARP-0004", &Value::Bytes(vec![1].into())).is_err());
     }
 
     #[test]

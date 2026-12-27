@@ -171,7 +171,7 @@ fn moving_meshes_cost() {
                 params: vec![
                     (EXPANSION, bae_model::Value::Float(3.0)),
                     (DENSITY, bae_model::Value::Float(10.0)),
-                    (MESHES, bae_model::Value::Bytes(mesh.to_vec())),
+                    (MESHES, bae_model::Value::Bytes(mesh.to_vec().into())),
                     (PINS_PARAM, pack(&pins)),
                 ],
             }];

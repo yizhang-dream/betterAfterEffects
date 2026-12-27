@@ -595,7 +595,7 @@ fn pick_whip_references_read_their_parameter() {
                 let value = match p.kind.value_type() {
                     _ if !unset => None,
                     Some(bae_model::ValueType::PrimRef) => Some(Value::PrimRef(layer.clone())),
-                    Some(bae_model::ValueType::Bytes) => Some(Value::Bytes(vec![0])),
+                    Some(bae_model::ValueType::Bytes) => Some(Value::Bytes(vec![0].into())),
                     _ => {
                         wrong.push(format!("{what}: no value"));
                         continue;
