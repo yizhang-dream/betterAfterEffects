@@ -68,6 +68,17 @@ pub struct NoticeAction {
     pub invocation: Invocation,
 }
 
+impl NoticeAction {
+    /// The action in the parameters of a notice (`ids::NOTICE`).
+    pub fn of(params: &serde_json::Value) -> Option<Self> {
+        let action = params.get("action")?;
+        Some(Self {
+            label: action["label"].as_str()?.to_owned(),
+            invocation: Invocation::with_params(action["id"].as_str()?, action["params"].clone()),
+        })
+    }
+}
+
 /// Nothing took a command that something in BAE takes.
 const NOTHING_TO_DO: &str = "There is nothing here for “{name}” to do.";
 /// Nothing in BAE takes a command.
@@ -1175,6 +1186,11 @@ impl Workspace {
         if let Some(id) = self.open_panels().into_iter().find(|p| p.kind() == kind) {
             self.workbench.dock_mut().focus_panel(&id);
         }
+    }
+
+    /// Brings a panel to the front, open or not.
+    pub fn show_panel(&mut self, id: &str) {
+        self.workbench.open_panel(bae_ui::PanelId::new(id));
     }
 
     /// The panel kind that has the keyboard focus.
