@@ -94,7 +94,7 @@ fn edit(layer: &mut Sublayer, dice: &mut Dice) {
             value: (dice.roll(5) > 0).then_some(value),
         },
     };
-    _ = layer.apply_edit(&op);
+    _ = layer.apply_edit(&op, None);
 }
 
 /// What BAE does not write, but could read.

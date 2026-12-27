@@ -16,7 +16,7 @@ use crate::op::{Edit, Op};
 use crate::path::PrimPath;
 use crate::prim::{PrimSpec, PrimType, Specifier};
 use crate::proposal_meta;
-use crate::sublayer::{Revert, Sublayer};
+use crate::sublayer::{Left, Part, Revert, Stay, Stays, Sublayer, Write};
 use crate::value::Value;
 
 /// Default maximum of undo steps kept per author ([`Stage::set_undo_limit`]).
@@ -60,8 +60,62 @@ struct UndoEntry {
     label: String,
     /// Edits that revert the step, in the order they must be applied.
     edits: Vec<(SublayerId, Revert)>,
+    /// What undo did not take back (or redo not do again): it was somebody
+    /// else's by then.
+    left: Vec<(SublayerId, Revert)>,
     /// The group of the transactions that made it ([`Transaction::join_undo_group`]).
     group: Option<UndoGroup>,
+    /// When it was made ([`Stage::clock`]); no other step has the same.
+    at: u64,
+    /// It took back this step of somebody else ([`Stage::undo_step`]).
+    of: Option<StepOf>,
+}
+
+/// A step of an author.
+#[derive(Clone, Debug)]
+struct StepOf {
+    author: AuthorId,
+    at: u64,
+    group: Option<UndoGroup>,
+}
+
+/// What undoing or redoing did.
+#[derive(Default)]
+struct Reverted {
+    /// What takes it back, in the order it was done.
+    back: Vec<(SublayerId, Revert)>,
+    left: Vec<(SublayerId, Revert)>,
+    changes: Vec<Change>,
+    touched: Vec<SublayerId>,
+    notes: Vec<EditNote>,
+}
+
+/// A step that ends: what [`Stage::finish`] notes of it.
+struct Ending<'a> {
+    author: &'a AuthorId,
+    label: &'a str,
+    origin: EventOrigin,
+    /// The transaction's undo group and whether it named the step.
+    group: Option<(UndoGroup, bool)>,
+    /// What undo and redo left before and are to try now.
+    rest: Vec<(SublayerId, Revert)>,
+    of: Option<StepOf>,
+    done: Reverted,
+}
+
+/// What takes a merge back, as it was before it ([`Stage::undo_of_merge`]).
+#[derive(Default)]
+pub struct MergeUndo {
+    edits: Vec<(Edit, Vec<(Part, Option<Write>)>)>,
+}
+
+impl From<Vec<Edit>> for MergeUndo {
+    fn from(edits: Vec<Edit>) -> Self {
+        let edits = edits.into_iter().map(|e| (e, Vec::new()));
+        MergeUndo {
+            edits: edits.collect(),
+        }
+    }
 }
 
 /// Joins transactions into one undo step: a transaction in a group is merged
@@ -120,6 +174,10 @@ pub struct Stage {
     edit_target: SublayerId,
     undo: FxHashMap<AuthorId, Vec<UndoEntry>>,
     redo: FxHashMap<AuthorId, Vec<UndoEntry>>,
+    /// Counts the steps made, undone and imported.
+    clock: u64,
+    /// When each author last made (or undid) one; `None`: whoever is elsewhere.
+    wrote: FxHashMap<Option<AuthorId>, u64>,
     /// Undo steps kept per author (AE: Preferences > General > Levels of Undo).
     undo_limit: usize,
     subscribers: Vec<(SubscriptionId, Subscriber)>,
@@ -277,6 +335,8 @@ impl Stage {
             edit_target,
             undo: FxHashMap::default(),
             redo: FxHashMap::default(),
+            clock: 0,
+            wrote: FxHashMap::default(),
             undo_limit: DEFAULT_UNDO_LIMIT,
             subscribers: Vec::new(),
             next_subscription: 0,
@@ -340,6 +400,9 @@ impl Stage {
     pub fn clear_undo(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        for layer in self.sublayers.values_mut() {
+            layer.forget_covered();
+        }
     }
 
     /// Undo steps kept per author.
@@ -675,12 +738,13 @@ impl Stage {
         self.in_step = true;
         let mut tx = Transaction {
             stage: self,
+            author,
             target,
             takes_over: author.is_user(),
             claimed: FxHashSet::default(),
             notes: Vec::new(),
             inverse: Vec::new(),
-            restored_whole: FxHashSet::default(),
+            restored_whole: FxHashMap::default(),
             changes: Vec::new(),
             touched: Vec::new(),
             guard,
@@ -726,16 +790,21 @@ impl Stage {
                     return Ok((r, event));
                 }
                 let label = undo_label.as_deref().unwrap_or(label);
-                let event = self.finish(
+                let event = self.finish(Ending {
                     author,
                     label,
-                    inverse,
-                    changes,
-                    touched,
-                    EventOrigin::Local,
-                    undo_group.map(|g| (g, undo_label.is_some())),
-                    notes,
-                );
+                    origin: EventOrigin::Local,
+                    group: undo_group.map(|g| (g, undo_label.is_some())),
+                    rest: Vec::new(),
+                    of: None,
+                    done: Reverted {
+                        back: inverse,
+                        left: Vec::new(),
+                        changes,
+                        touched,
+                        notes,
+                    },
+                });
                 Ok((r, event))
             }
             Err(e) => {
@@ -745,9 +814,9 @@ impl Stage {
                 let mut back = std::mem::take(&mut self.step);
                 for (sublayer, edit) in inverse.into_iter().rev() {
                     if let Some(layer) = self.sublayers.get_mut(&sublayer)
-                        && let Ok((_, changed)) = layer.revert(&edit, None)
+                        && let Ok(reverted) = layer.revert(&edit, None, None)
                     {
-                        back.extend(changed);
+                        back.extend(reverted.changes);
                     }
                 }
                 if !back.is_empty() {
@@ -779,61 +848,95 @@ impl Stage {
         .map(|(_, ev)| ev)
     }
 
+    /// `edits`, which take back a merge that is about to be imported, with
+    /// whose what they put back is now. For [`Stage::push_undo`] after it.
+    pub fn undo_of_merge(&self, edits: Vec<Edit>) -> MergeUndo {
+        let writes = |e: &Edit| {
+            let layer = self.sublayers.get(&e.sublayer);
+            layer.map(|l| l.writes_of(&e.op)).unwrap_or_default()
+        };
+        let edits = edits.into_iter().map(|e| {
+            let writes = writes(&e);
+            (e, writes)
+        });
+        MergeUndo {
+            edits: edits.collect(),
+        }
+    }
+
     /// An undo step for `author` that this stage did not make as a transaction:
     /// `edits` revert it (in order), e.g. what puts the project back from a
     /// merge imported from another line (`bae-sync`). Undo and redo treat it
     /// like any other step; the redo stack is cleared as by a new step. Without
     /// `edits` (a merge that brought nothing) there is nothing to undo.
-    pub fn push_undo(&mut self, author: &AuthorId, label: &str, edits: Vec<Edit>) {
+    pub fn push_undo(&mut self, author: &AuthorId, label: &str, edits: impl Into<MergeUndo>) {
+        self.redo.remove(author);
+        let edits = edits.into().edits.into_iter().map(|(e, before)| {
+            let revert = match self.sublayers.get(&e.sublayer) {
+                Some(layer) => layer.revert_of(e.op, &before),
+                None => e.op.into(),
+            };
+            (e.sublayer, revert)
+        });
+        let edits: Vec<_> = edits.collect();
         if edits.is_empty() {
-            self.redo.remove(author);
             return;
         }
-        let stack = self.undo.entry(author.clone()).or_default();
-        let edits = edits.into_iter().map(|e| (e.sublayer, e.op.into()));
-        stack.push(UndoEntry {
+        self.clock += 1;
+        let entry = UndoEntry {
             label: label.to_owned(),
-            edits: edits.collect(),
+            edits,
+            left: Vec::new(),
             group: None,
-        });
+            at: self.clock,
+            of: None,
+        };
+        self.push_step(author, entry, true);
+    }
+
+    fn push_step(&mut self, author: &AuthorId, entry: UndoEntry, undo: bool) {
+        let to = if undo { &mut self.undo } else { &mut self.redo };
+        let stack = to.entry(author.clone()).or_default();
+        stack.push(entry);
         if stack.len() > self.undo_limit {
             stack.remove(0);
         }
-        self.redo.remove(author);
     }
 
-    /// `group`: the transaction's undo group and whether it named the step.
-    #[allow(clippy::too_many_arguments)]
-    fn finish(
-        &mut self,
-        author: &AuthorId,
-        label: &str,
-        inverse: Vec<(SublayerId, Revert)>,
-        mut changes: Vec<Change>,
-        touched: Vec<SublayerId>,
-        origin: EventOrigin,
-        group: Option<(UndoGroup, bool)>,
-        notes: Vec<EditNote>,
-    ) -> StageEvent {
+    fn finish(&mut self, step: Ending<'_>) -> StageEvent {
+        let Ending {
+            author,
+            label,
+            origin,
+            group,
+            rest,
+            of,
+            done,
+        } = step;
+        let (mut changes, touched) = (done.changes, done.touched);
         self.commit_layers(&touched, author, label, &changes);
         for id in &touched {
             if let Some(layer) = self.sublayers.get_mut(id) {
                 changes.extend(layer.settle_names());
             }
         }
-        if !inverse.is_empty() {
+        self.clock += 1;
+        if *author != AuthorId::system() {
+            self.wrote.insert(Some(author.clone()), self.clock);
+        }
+        if !(done.back.is_empty() && done.left.is_empty() && rest.is_empty()) {
             let mut entry = UndoEntry {
                 label: label.to_owned(),
-                edits: inverse.into_iter().rev().collect(),
+                edits: done.back.into_iter().rev().chain(rest).collect(),
+                left: done.left,
                 group: group.map(|(g, _)| g),
+                at: self.clock,
+                of,
             };
-            let (push, clear) = match origin {
-                EventOrigin::Undo => (&mut self.redo, None),
-                EventOrigin::Redo => (&mut self.undo, None),
-                _ => (&mut self.undo, Some(&mut self.redo)),
-            };
-            let stack = push.entry(author.clone()).or_default();
-            match stack.last_mut() {
+            let undo = origin != EventOrigin::Undo || entry.of.is_some();
+            let stack = if undo { &mut self.undo } else { &mut self.redo };
+            let last = stack.get_mut(author).and_then(|s| s.last_mut());
+            match last {
                 // The group's earlier step: revert this transaction's edits
                 // first, then the earlier ones. The step keeps its name unless
                 // this transaction named it.
@@ -844,13 +947,10 @@ impl Stage {
                         last.label = entry.label;
                     }
                 }
-                _ => stack.push(entry),
+                _ => self.push_step(author, entry, undo),
             }
-            if stack.len() > self.undo_limit {
-                stack.remove(0);
-            }
-            if let Some(redo) = clear {
-                redo.remove(author);
+            if !matches!(origin, EventOrigin::Undo | EventOrigin::Redo) {
+                self.redo.remove(author);
             }
         }
         self.publish(StageEvent {
@@ -858,7 +958,7 @@ impl Stage {
             author: Some(author.clone()),
             sublayers: touched,
             changes,
-            notes,
+            notes: done.notes,
         })
     }
 
@@ -868,7 +968,7 @@ impl Stage {
     /// same properties (the steps of a drag), so other steps stay commits of
     /// their own in the history (Window ▸ Activity Log lists each).
     fn commit_layers(
-        &self,
+        &mut self,
         touched: &[SublayerId],
         author: &AuthorId,
         label: &str,
@@ -893,14 +993,16 @@ impl Stage {
         };
         let message = serde_json::json!({ "author": author, "label": label, "at": at }).to_string();
         for id in touched {
-            if let Some(layer) = self.sublayers.get(id) {
+            if let Some(layer) = self.sublayers.get_mut(id) {
                 layer.commit(&message);
             }
         }
     }
 
-    /// Undo `author`'s most recent step (other authors' changes are untouched).
-    /// Edits that no longer apply (e.g. a collaborator deleted the prim) are skipped.
+    /// Undo `author`'s most recent step: what of it is still theirs. What
+    /// somebody else changed since stays as it is ([`EditNote::Left`]), and so
+    /// does what they made of a prim the step made (`docs/spec/data-model.md`,
+    /// section 5).
     pub fn undo(&mut self, author: &AuthorId) -> Option<StageEvent> {
         self.replay(author, true)
     }
@@ -930,38 +1032,321 @@ impl Stage {
         self.end_preview();
         let source = if undo { &mut self.undo } else { &mut self.redo };
         let entry = source.get_mut(author)?.pop()?;
-        let mut inverse = Vec::new();
-        let mut changes = Vec::new();
-        let mut touched: Vec<SublayerId> = Vec::new();
+        match entry.of.clone() {
+            // They took back a step of somebody else.
+            Some(of) if undo => Some(self.give_back_step(author, entry, of)),
+            Some(of) => self.take_step(author, &of.author, of.at, EventOrigin::Redo),
+            None => {
+                let origin = match undo {
+                    true => EventOrigin::Undo,
+                    false => EventOrigin::Redo,
+                };
+                let plain = entry.left.is_empty() && self.nobody_since(author, entry.at);
+                let done = self.revert(author, entry.edits, &entry.left, plain);
+                Some(self.finish(Ending {
+                    author,
+                    label: &entry.label,
+                    origin,
+                    group: None,
+                    rest: entry.left,
+                    of: None,
+                    done,
+                }))
+            }
+        }
+    }
+
+    /// The steps of `author` that can be undone, the oldest first, by the number
+    /// [`Stage::undo_step`] takes.
+    pub fn undo_steps(&self, author: &AuthorId) -> impl Iterator<Item = u64> {
+        let steps = self.undo.get(author).into_iter().flatten();
+        steps.map(|step| step.at)
+    }
+
+    /// Takes back one step of `author`, not necessarily the last: what of it
+    /// nobody, `author` neither, has changed since ([`Stage::undo`]). It is a step
+    /// of `by`, who clicked: their undo gives it back; `author` cannot redo it.
+    pub fn undo_step(&mut self, by: &AuthorId, author: &AuthorId, step: u64) -> Option<StageEvent> {
+        self.end_preview();
+        let event = self.take_step(by, author, step, EventOrigin::Undo)?;
+        self.redo.remove(by);
+        Some(event)
+    }
+
+    fn take_step(
+        &mut self,
+        by: &AuthorId,
+        author: &AuthorId,
+        step: u64,
+        origin: EventOrigin,
+    ) -> Option<StageEvent> {
+        let steps = self.undo.get_mut(author)?;
+        let at = steps.iter().position(|s| s.at == step)?;
+        let entry = steps.remove(at);
+        let done = self.revert(author, entry.edits, &entry.left, false);
+        let of = StepOf {
+            author: author.clone(),
+            at: step,
+            group: entry.group,
+        };
+        Some(self.finish(Ending {
+            author: by,
+            label: &entry.label,
+            origin,
+            group: None,
+            rest: entry.left,
+            of: Some(of),
+            done,
+        }))
+    }
+
+    /// The step `of` that `entry`, a step of `author`, took back is there again.
+    fn give_back_step(&mut self, author: &AuthorId, entry: UndoEntry, of: StepOf) -> StageEvent {
+        let mut done = self.revert(&of.author, entry.edits, &entry.left, false);
+        let back = std::mem::take(&mut done.back).into_iter().rev();
+        let step = UndoEntry {
+            label: entry.label.clone(),
+            edits: back.chain(entry.left).collect(),
+            left: std::mem::take(&mut done.left),
+            group: of.group,
+            at: of.at,
+            of: None,
+        };
+        let steps = self.undo.entry(of.author.clone()).or_default();
+        let at = steps.iter().position(|s| s.at > of.at);
+        steps.insert(at.unwrap_or(steps.len()), step);
+        let event = self.finish(Ending {
+            author,
+            label: &entry.label,
+            origin: EventOrigin::Undo,
+            group: None,
+            rest: Vec::new(),
+            of: None,
+            done,
+        });
+        // To be taken back once more.
+        let again = UndoEntry {
+            edits: Vec::new(),
+            left: Vec::new(),
+            at: self.clock,
+            of: Some(of),
+            ..entry
+        };
+        self.push_step(author, again, false);
+        event
+    }
+
+    /// Whether nobody but `author` has written since the step `at`, nor is
+    /// anything as the last step left it because of somebody.
+    fn nobody_since(&self, author: &AuthorId, at: u64) -> bool {
+        let others = self
+            .wrote
+            .iter()
+            .filter(|(who, _)| who.as_ref() != Some(author));
+        let quiet = others.map(|(_, when)| *when).all(|when| when < at);
+        quiet && self.sublayers.values().all(Sublayer::nothing_covered)
+    }
+
+    /// Somebody elsewhere wrote.
+    fn note_import(&mut self) {
+        self.clock += 1;
+        self.wrote.insert(None, self.clock);
+    }
+
+    /// Applies `edits` of a step of `author`: `plain`, all of them, else those of
+    /// what is still from it. `rest`: what was left the last time.
+    fn revert(
+        &mut self,
+        author: &AuthorId,
+        edits: Vec<(SublayerId, Revert)>,
+        rest: &[(SublayerId, Revert)],
+        plain: bool,
+    ) -> Reverted {
+        let mut done = Reverted::default();
+        let stays = (!plain).then(|| self.stays(&edits, author));
+        let none = Stays::default();
         let mut emptied = FxHashMap::<SublayerId, FxHashSet<PrimPath>>::default();
-        for (sublayer, edit) in entry.edits {
+        for (sublayer, edit) in edits {
             let Some(layer) = self.sublayers.get_mut(&sublayer) else {
                 continue;
             };
             let emptied = (self.names_apart).then(|| emptied.entry(sublayer.clone()).or_default());
-            if let Ok((back, changed)) = layer.revert(&edit, emptied) {
-                changes.extend(changed);
-                if !touched.contains(&sublayer) {
-                    touched.push(sublayer.clone());
+            let stays = stays.as_ref().map(|s| s.get(&sublayer).unwrap_or(&none));
+            let Ok(reverted) = layer.revert(&edit, stays, emptied) else {
+                done.left.push((sublayer, edit));
+                continue;
+            };
+            if let Some(Left { revert, shown, by }) = reverted.left {
+                if let Some((path, attr)) = shown {
+                    done.notes.push(EditNote::Left { path, attr, by });
                 }
-                inverse.push((sublayer, back));
+                done.left.push((sublayer.clone(), revert));
+            }
+            if let Some(back) = reverted.back {
+                if !done.touched.contains(&sublayer) {
+                    done.touched.push(sublayer.clone());
+                }
+                done.changes.extend(reverted.changes);
+                done.back.push((sublayer, back));
             }
         }
-        let origin = if undo {
-            EventOrigin::Undo
-        } else {
-            EventOrigin::Redo
-        };
-        Some(self.finish(
-            author,
-            &entry.label,
-            inverse,
-            changes,
-            touched,
-            origin,
-            None,
-            Vec::new(),
-        ))
+        for (sublayer, edit) in rest {
+            if let Some(layer) = self.sublayers.get_mut(sublayer)
+                && let Ok(changes) = layer.uncovered(edit)
+                && !changes.is_empty()
+            {
+                if !done.touched.contains(sublayer) {
+                    done.touched.push(sublayer.clone());
+                }
+                done.changes.extend(changes);
+            }
+        }
+        // Of what is in one of the others that is said there.
+        let whole = done.notes.iter().filter_map(|note| match note {
+            EditNote::Left {
+                path, attr: None, ..
+            } => Some(path.clone()),
+            _ => None,
+        });
+        let whole: Vec<PrimPath> = whole.collect();
+        let mut said = FxHashSet::default();
+        done.notes.retain(|note| match note {
+            EditNote::Left { path, attr, .. } => {
+                let within = |w: &PrimPath| w.is_ancestor_of(path) || w == path && attr.is_some();
+                !whole.iter().any(within) && said.insert((path.clone(), attr.clone()))
+            }
+            _ => true,
+        });
+        done
+    }
+
+    /// Which of the prims a step of `author` made stay when `edits` take it back:
+    /// those others work in, or that something of theirs goes by, and what goes
+    /// with those. Such a prim stays as the step made it, with all the step did
+    /// in it. Of the way to a prim (folders, the `over`s of a proposal) only
+    /// what somebody has something in stays.
+    fn stays(
+        &self,
+        edits: &[(SublayerId, Revert)],
+        author: &AuthorId,
+    ) -> FxHashMap<SublayerId, Stays> {
+        struct Made<'e> {
+            layer: &'e SublayerId,
+            node: loro::TreeID,
+            path: PrimPath,
+            way: bool,
+            since: loro::Lamport,
+            goes_by: Vec<PrimPath>,
+            /// Stays, by whose work, and whether that is in it.
+            stays: Option<(Option<AuthorId>, bool)>,
+        }
+        let mut all = FxHashMap::<SublayerId, Stays>::default();
+        let here = |id: &SublayerId, node| self.sublayers.get(id)?.node_path(node);
+        let mut made: Vec<Made<'_>> = Vec::new();
+        for (layer, edit) in edits {
+            let Some((node, path)) = edit.unmakes().and_then(|n| Some((n, here(layer, n)?))) else {
+                continue;
+            };
+            let spec = self.sublayers[layer].spec(path).expect("it is there");
+            made.push(Made {
+                layer,
+                node,
+                path: path.clone(),
+                way: spec.prim_type == Some(PrimType::FOLDER) || spec.specifier == Specifier::Over,
+                since: edit.since(),
+                goes_by: Vec::new(),
+                stays: None,
+            });
+        }
+        if made.is_empty() {
+            return all;
+        }
+        // What is in another thing the step made goes with that.
+        let whole: Vec<PrimPath> = (made.iter().filter(|m| !m.way))
+            .map(|m| m.path.clone())
+            .collect();
+        made.retain(|m| !whole.iter().any(|w| w.is_ancestor_of(&m.path)));
+        // What the step moved into them leaves them.
+        let mut moved = FxHashMap::<&SublayerId, FxHashSet<loro::TreeID>>::default();
+        for (id, edit) in edits {
+            let layer = self.sublayers.get(id);
+            if let Some(node) = layer.and_then(|l| l.moves_out(edit)) {
+                moved.entry(id).or_default().insert(node);
+            }
+        }
+        let since = made.iter().map(|m| m.since).min().unwrap_or(0);
+        let paths = made.iter().filter(|m| !m.way).map(|m| m.path.clone());
+        let paths: FxHashSet<PrimPath> = paths.collect();
+        let mut used = FxHashMap::<PrimPath, Option<AuthorId>>::default();
+        if !paths.is_empty() {
+            let layers = self.sublayers.values();
+            used.extend(layers.flat_map(|l| l.others_use(&paths, author, since)));
+        }
+        let none = FxHashSet::default();
+        for m in &mut made {
+            let layer = &self.sublayers[m.layer];
+            let except = moved.get(m.layer).unwrap_or(&none);
+            let mut work = layer.others_work(m.node, author, m.since, except, !m.way);
+            let over = (layer.spec(&m.path)).is_some_and(|s| s.specifier == Specifier::Over);
+            for (id, other) in self.sublayers.iter().filter(|_| !over) {
+                let node = other.node_id(&m.path).filter(|_| id != m.layer);
+                let except = moved.get(id).unwrap_or(&none);
+                let theirs = |node| other.others_work(node, author, 0, except, false);
+                work = work.or_else(|| theirs(node?));
+                if !m.way {
+                    m.goes_by
+                        .extend(node.into_iter().flat_map(|n| other.refers_to(n)));
+                }
+            }
+            if !m.way {
+                m.goes_by.extend(layer.refers_to(m.node));
+            }
+            let used = used.get(&m.path).map(|by| (by.clone(), false));
+            m.stays = work.map(|by| (by, true)).or(used);
+        }
+        // What stays needs what it goes by (a layer its solid, its comp). And what
+        // shows somebody's work (the layer of a comp they work in) stays, too.
+        loop {
+            let goes_by =
+                |m: &Made<'_>, of: &Made<'_>| m.goes_by.iter().any(|p| of.path.is_prefix_of(p));
+            let next = made.iter().enumerate().find_map(|(i, m)| {
+                if m.stays.is_some() || m.way {
+                    return None;
+                }
+                let why = made.iter().find_map(|other| match &other.stays {
+                    Some((by, _)) if goes_by(other, m) => Some((by.clone(), false)),
+                    Some((by, true)) if goes_by(m, other) => Some((by.clone(), true)),
+                    _ => None,
+                });
+                Some((i, why?))
+            });
+            let Some((i, why)) = next else {
+                break;
+            };
+            made[i].stays = Some(why);
+        }
+        for m in made.iter().filter(|m| m.way) {
+            if let Some((by, _)) = &m.stays {
+                let (by, whole) = (by.clone(), false);
+                let stays = all.entry(m.layer.clone()).or_default();
+                stays.insert(m.node, Stay { by, whole });
+            }
+        }
+        for (id, edit) in edits {
+            let Some(node) = edit.node() else {
+                continue;
+            };
+            let Some(path) = here(id, node) else {
+                continue;
+            };
+            let within = made.iter().filter(|m| !m.way && m.path.is_prefix_of(path));
+            if let Some((by, _)) = within.filter_map(|m| m.stays.as_ref()).next() {
+                let (by, whole) = (by.clone(), true);
+                let stays = all.entry(id.clone()).or_default();
+                stays.insert(node, Stay { by, whole });
+            }
+        }
+        all
     }
 
     // ---- sync ----
@@ -979,6 +1364,7 @@ impl Stage {
     /// is for a while later, by anybody who may edit. Several may do it at once.
     pub fn join_left_twins(&mut self) -> Option<StageEvent> {
         self.end_preview();
+        self.note_import();
         let (mut changes, mut sublayers) = (Vec::new(), Vec::new());
         for id in self.layer_stack().to_vec() {
             let layer = self.sublayers.get_mut(&id).expect("in the stack");
@@ -1013,6 +1399,7 @@ impl Stage {
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let changes = layer.import_batch(blobs)?;
+        self.note_import();
         Ok(self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,
@@ -1049,6 +1436,7 @@ impl Stage {
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let changes = layer.import(bytes)?;
+        self.note_import();
         Ok(self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,
@@ -1063,12 +1451,13 @@ impl Stage {
 pub struct Transaction<'s> {
     pub(crate) transfers: crate::child_order::Transfers,
     stage: &'s mut Stage,
+    author: &'s AuthorId,
     target: SublayerId,
     inverse: Vec<(SublayerId, Revert)>,
-    /// The attributes `inverse` puts back whole, as they were before the step: whatever the
-    /// step does to one of them after that needs no going back of its own. (Only since prims
-    /// were last made, moved or taken away: `inverse` finds them by where they are.)
-    restored_whole: FxHashSet<(SublayerId, PrimPath, String)>,
+    /// The attributes `inverse` puts back whole, as they were before the step, and by which of
+    /// it: whatever the step does to one of them after that needs no going back of its own. (Only
+    /// since prims were last made, moved or taken away: this finds them by where they are.)
+    restored_whole: FxHashMap<(SublayerId, PrimPath, String), usize>,
     changes: Vec<Change>,
     touched: Vec<SublayerId>,
     guard: Option<&'s dyn Fn(&SublayerId) -> bool>,
@@ -1751,7 +2140,7 @@ impl Transaction<'_> {
             .sublayers
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
-        let (revert, changes) = layer.apply_edit(&op)?;
+        let (revert, changes) = layer.apply_edit(&op, Some(self.author))?;
         self.stage.note_change(&changes);
         let whole = match &op {
             Op::SetValue { path, attr, .. }
@@ -1768,13 +2157,13 @@ impl Transaction<'_> {
         };
         // (A script that sets 400 keyframes had the 399 states between them, each with all
         // keyframes, in its undo step.)
-        if !whole
-            .as_ref()
-            .is_some_and(|w| self.restored_whole.contains(w))
-        {
-            self.inverse.push((sublayer.clone(), revert));
-            if let Some(whole) = whole.filter(|_| matches!(op, Op::SetAttr { .. })) {
-                self.restored_whole.insert(whole);
+        match whole.as_ref().and_then(|w| self.restored_whole.get(w)) {
+            Some(at) => self.inverse[*at].1.takes_in(revert),
+            None => {
+                if let Some(whole) = whole.filter(|_| matches!(op, Op::SetAttr { .. })) {
+                    self.restored_whole.insert(whole, self.inverse.len());
+                }
+                self.inverse.push((sublayer.clone(), revert));
             }
         }
         self.changes.extend(changes);

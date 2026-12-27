@@ -570,7 +570,9 @@ impl Crowd {
                 }
             }
             let within = path.parent().and_then(|p| number(&p));
-            let n = number(&path).unwrap_or_else(|| panic!("{path} has no number"));
+            let Some(n) = number(&path) else {
+                continue;
+            };
             all.insert(
                 n,
                 Seen {

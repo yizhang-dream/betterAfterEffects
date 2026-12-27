@@ -4526,7 +4526,8 @@ impl MapHandler {
     }
 
     /// This method will insert the value even if the same value is already in the given entry.
-    fn insert_without_skipping(&self, key: &str, value: impl Into<LoroValue>) -> LoroResult<()> {
+    /// (BAE patch: public, see BAE-PATCH.md (11).)
+    pub fn insert_without_skipping(&self, key: &str, value: impl Into<LoroValue>) -> LoroResult<()> {
         match &self.inner {
             MaybeDetached::Detached(m) => {
                 let mut m = m.lock();
@@ -5066,6 +5067,29 @@ impl MapHandler {
                 let m = state.as_map_state().unwrap();
                 m.get_last_edit_peer(key)
             }),
+        }
+    }
+
+    /// BAE patch: which write the entry is from, one that removed it included. See
+    /// BAE-PATCH.md (11).
+    pub fn get_last_write(&self, key: &str) -> Option<IdLp> {
+        match &self.inner {
+            MaybeDetached::Detached(_) => None,
+            MaybeDetached::Attached(a) => {
+                let of = |state: &State| state.as_map_state().unwrap().get_last_write(key);
+                a.with_doc_state(|state| state.with_state(a.container_idx, of))
+            }
+        }
+    }
+
+    /// BAE patch: [`Self::get_last_write`] of every entry that ever was.
+    pub fn last_writes(&self) -> Vec<(InternalString, IdLp)> {
+        match &self.inner {
+            MaybeDetached::Detached(_) => Vec::new(),
+            MaybeDetached::Attached(a) => {
+                let of = |state: &State| state.as_map_state().unwrap().last_writes();
+                a.with_doc_state(|state| state.with_state(a.container_idx, of))
+            }
         }
     }
 }

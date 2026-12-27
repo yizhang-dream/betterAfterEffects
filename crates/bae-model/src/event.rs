@@ -92,6 +92,16 @@ pub enum EditNote {
         attr: String,
         by: SublayerId,
     },
+    /// Undo or redo left something as it is: somebody else changed it since,
+    /// or worked in it (`attr`: `None`), a prim the step made. Or it is gone.
+    Left {
+        path: PrimPath,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attr: Option<String>,
+        /// Who, if known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<AuthorId>,
+    },
     /// Accepting a proposal kept someone's value of an attribute they changed
     /// after the agent proposed it; the proposed value is set aside in the
     /// proposal (`proposal.use_proposed`).
@@ -113,7 +123,7 @@ pub struct StageEvent {
     /// Sublayers that were written.
     pub sublayers: Vec<SublayerId>,
     pub changes: Vec<Change>,
-    /// What the step's author should be told (local transactions only).
+    /// What the step's author should be told (local transactions, undo and redo).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<EditNote>,
 }

@@ -477,6 +477,18 @@ impl MapState {
     pub fn get_last_edit_peer(&self, key: &str) -> Option<PeerID> {
         self.map.get(&key.into()).map(|v| v.peer)
     }
+
+    // BAE patch: see BAE-PATCH.md (11).
+    pub(crate) fn get_last_write(&self, key: &str) -> Option<IdLp> {
+        self.map.get(&key.into()).map(|v| IdLp::new(v.peer, v.lamp))
+    }
+
+    // BAE patch: see BAE-PATCH.md (11).
+    pub(crate) fn last_writes(&self) -> Vec<(InternalString, IdLp)> {
+        let all = self.map.iter();
+        all.map(|(key, v)| (key.clone(), IdLp::new(v.peer, v.lamp)))
+            .collect()
+    }
 }
 
 mod snapshot {

@@ -1052,6 +1052,11 @@ impl TreeState {
     pub fn get_last_move_id(&self, id: &TreeID) -> Option<ID> {
         self.trees.get(id).map(|x| x.last_move_op.id())
     }
+
+    // BAE patch: see BAE-PATCH.md (11).
+    pub(crate) fn get_last_move_idlp(&self, id: &TreeID) -> Option<IdLp> {
+        self.trees.get(id).map(|x| x.last_move_op.idlp())
+    }
 }
 
 pub(crate) enum FractionalIndexGenResult {

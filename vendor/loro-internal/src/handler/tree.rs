@@ -1176,6 +1176,17 @@ impl TreeHandler {
         }
     }
 
+    /// BAE patch: [`Self::get_last_move_id`] in everybody's order. See BAE-PATCH.md (11).
+    pub fn get_last_move_idlp(&self, target: &TreeID) -> Option<IdLp> {
+        match &self.inner {
+            MaybeDetached::Detached(_) => None,
+            MaybeDetached::Attached(a) => {
+                let of = |state: &crate::state::State| state.as_tree_state().unwrap().get_last_move_idlp(target);
+                a.with_doc_state(|state| state.with_state(a.container_idx, of))
+            }
+        }
+    }
+
     pub fn clear(&self) -> LoroResult<()> {
         match &self.inner {
             MaybeDetached::Detached(t) => {

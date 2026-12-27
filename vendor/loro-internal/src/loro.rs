@@ -3916,6 +3916,13 @@ impl LoroDoc {
         }
     }
 
+    /// BAE patch: the change that has `write`, committed. See BAE-PATCH.md (11).
+    pub fn get_change_of(&self, write: loro_common::IdLp) -> Option<ChangeMeta> {
+        let oplog = self.oplog.lock();
+        let change = oplog.get_change_at(oplog.idlp_to_id(write)?)?;
+        Some(ChangeMeta::from_change(&change))
+    }
+
     /// Free the cached diff calculator that is used for checkout.
     pub fn free_diff_calculator(&self) {
         *self.diff_calculator.lock() = DiffCalculator::new(true);

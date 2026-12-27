@@ -37,7 +37,11 @@
 
 10. 从头到尾读一遍存着的 map（`src/stored.rs`，以及 `src/loro.rs` 的 `LoroDoc::stored_containers`、`src/state/value_decode.rs` 的 `visit_map`、`src/utils/kv_wrapper.rs` 的 `scan_in_steps`、`size`、两层 store 里的 `all_stored`，只加了函数）。`stored_containers` 给出 kv 存储这一刻的一份（共用字节，不复制内容），前提是所有容器都已经编码在里面：刚从快照读入的文档就是这样；有还没编码的改动、有未提交的操作、或者是裁过历史的文档，返回 `None`。`stored::read_map` 直接在字节上读一个 map：它在谁里面（名字里的各级键）、每个键的文字、哪些子 map 还在。里面有列表、别的容器，或者字节读不懂，就报错，由调用的人改用原来的办法。不改文档，也不在文档里留下解码后的东西。
 
+11. 一处现在的内容是哪一次写的（`src/handler.rs` 的 `MapHandler::get_last_write`、`last_writes`，`src/handler/tree.rs` 的 `TreeHandler::get_last_move_idlp`，`src/loro.rs` 的 `LoroDoc::get_change_of`，以及它们在 `map_state.rs`、`tree_state.rs` 里对应的读取，只加了函数，都只读）。Loro 本来就给每次写入记着“哪个客户端、第几号”（`IdLp`），删除也记；原来只给得出客户端（`get_last_editor`）。`insert_without_skipping` 改成公开的：Loro 对“写一样的值”什么都不做，这里要能把它也算一次写入。
+
 ## 为什么
+
+第 11 条：撤销只收回“现在还是自己写的”那部分（`docs/spec/data-model.md` 第 5 节），要认得出一处现在是哪一次写的；别人写了一样的值也算别人的。
 
 第 10 条：打开工程时要读出每个对象，一个对象在 Loro 里是七八个 map（它自己、属性表、每个属性一个、每个属性的关键帧一个）。原来一个一个按长名字去找，每次都要拼出、登记各级容器的名字，解码后的内容还留在文档里。（前后的时间和内存见 `crates/bae-model/src/sublayer/stored.rs` 和加进来的 PR。）
 
