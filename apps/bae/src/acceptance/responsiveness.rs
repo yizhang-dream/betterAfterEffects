@@ -235,17 +235,58 @@ fn rows(h: &Ui) -> Vec<Rect> {
 #[test]
 #[ignore = "benchmark: run in release with --ignored --nocapture"]
 fn ui_frame_times_on_a_heavy_project() {
-    ui_frame_times(200);
+    ui_frame_times(200, false);
+}
+
+/// The same with an agent's sublayer over the user's, that says something about
+/// every layer.
+#[test]
+#[ignore = "benchmark: run in release with --ignored --nocapture"]
+fn ui_frame_times_with_an_agents_sublayer() {
+    ui_frame_times(200, true);
 }
 
 /// [`ui_frame_times_on_a_heavy_project`] with 1000 layers.
 #[test]
 #[ignore = "benchmark: run in release with --ignored --nocapture"]
 fn ui_frame_times_on_a_1000_layer_project() {
-    ui_frame_times(1000);
+    ui_frame_times(1000, false);
 }
 
-fn ui_frame_times(count: usize) {
+/// An agent changed three properties of every layer.
+fn agents_work(h: &mut Ui) {
+    use bae_agent::{AgentIdentity, AgentSession, Permission, Selection, Step};
+    let layers = h.state().layers();
+    let values = [
+        (
+            "transform:opacity",
+            serde_json::json!({"type": "float", "value": 90.0}),
+        ),
+        (
+            "transform:rotation",
+            serde_json::json!({"type": "float", "value": 3.0}),
+        ),
+        ("label", serde_json::json!({"type": "int", "value": 4})),
+    ];
+    let mut steps = Vec::new();
+    for layer in &layers {
+        for (attr, value) in &values {
+            let params = serde_json::json!({"path": layer, "attr": attr, "value": value});
+            let command = "attr.set".to_owned();
+            steps.push(Step { command, params });
+        }
+    }
+    let agent = AgentIdentity::new("claude").unwrap();
+    let mut agent = AgentSession::new(agent, Permission::AnyLayer);
+    let doc = &mut h.state_mut().doc;
+    let (done, _) = doc.with_agent_workspace(&Selection::default, |ws| {
+        agent.execute(ws, None, &steps).map(|_| ())
+    });
+    done.unwrap();
+    assert_eq!(doc.stage().layer_stack().len(), 2);
+}
+
+fn ui_frame_times(count: usize, agent: bool) {
     // The app's main thread runs at the user-interactive QoS (performance
     // cores); without it the test thread shares cores with builds and its
     // frame times swing with the machine's load.
@@ -264,6 +305,9 @@ fn ui_frame_times(count: usize) {
     let mut h = gui_with(app);
     let t = Instant::now();
     heavy_project(&mut h, count);
+    if agent {
+        agents_work(&mut h);
+    }
     let built = t.elapsed();
     pause(&mut h);
     let mut report = vec![format!(
