@@ -33,7 +33,11 @@
     "Pickwhip": "bae/Pickwhip.svg",
     "Folder": "spectrum/workflow/Folder.svg",
     "Composition": "bae/Composition.svg",
-    "Footage": "spectrum/workflow/Filmroll.svg",
+    "Video": "spectrum/workflow/VideoFilled.svg",
+    "Picture": "spectrum/workflow/Image.svg",
+    "PictureSequence": "spectrum/workflow/Images.svg",
+    "Sound": "spectrum/workflow/Audio.svg",
+    "Data": "spectrum/workflow/FileData.svg",
     "Star": "spectrum/workflow/Star.svg",
     "TextLayer": "spectrum/workflow/Text.svg",
     "Flowchart": "spectrum/workflow/Workflow.svg",
@@ -175,5 +179,10 @@
     "LineJoinRound": "bae/LineJoinRound.svg",
     "LineJoinBevel": "bae/LineJoinBevel.svg",
     "EffectPoint": "spectrum/workflow/Crosshairs.svg"
+  },
+  "fit": {
+    "FastPreview": 29, "MiniFlowchart": 29, "Shy": 30, "ShyOn": 30, "FrameBlend": 28, "MotionBlur": 30, "GraphEditor": 28, "TransparencyGrid": 27, "MaskVisibility": 28, "RegionOfInterest": 29, "Channels": 30, "Exposure": 29, "Snapshot": 29, "ShowSnapshot": 27, "ResetValue": 28,
+    "Folder": 29, "Composition": 29, "Video": 27, "Picture": 30, "PictureSequence": 32, "Sound": 28, "Data": 29, "InterpretFootage": 30, "Launch": 29, "Trash": 29,
+    "Fx": 29, "Speaker": 31, "Tag": 29, "Lock": 28
   }
 }

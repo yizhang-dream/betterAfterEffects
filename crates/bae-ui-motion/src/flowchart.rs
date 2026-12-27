@@ -726,17 +726,17 @@ impl Panel for FlowchartPanel {
                 );
             }
             let icon = match n.kind {
-                Kind::Comp => Icon::Composition,
-                Kind::Effect => Icon::Fx,
-                Kind::Layer => Icon::TextLayer,
-                _ => Icon::Footage,
+                Kind::Comp => Some(Icon::Composition),
+                Kind::Effect => Some(Icon::Fx),
+                Kind::Layer => Some(Icon::TextLayer),
+                Kind::Footage | Kind::Solid => None,
             };
-            icons::paint(
-                &p,
-                Rect::from_center_size(icon_rect.center(), vec2(14.0, 14.0)),
-                icon,
-                color::ICON,
-            );
+            let place = Rect::from_center_size(icon_rect.center(), vec2(14.0, 14.0));
+            match (icon, cx.stage.prim(&n.item)) {
+                (Some(icon), _) => icons::paint(&p, place, icon, color::ICON),
+                (None, Some(item)) => crate::item_icon::Media::of(&item).paint(&p, place),
+                (None, None) => {}
+            }
             if n.expandable {
                 let open = self.expanded.contains(&n.item);
                 p.text(

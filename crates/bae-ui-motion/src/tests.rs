@@ -29,6 +29,8 @@ mod playback_movies;
 mod playback_sequence;
 mod playback_survey;
 mod playback_worker;
+mod project_columns;
+mod project_rows;
 mod says_why;
 mod track_survey;
 mod viewer_frames;

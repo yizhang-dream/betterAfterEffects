@@ -13,7 +13,8 @@ Usage (from the repository root, Python 3.9+, standard library only):
     python3 tools/icons/build_icons.py --preview out.png # also write a contact sheet
     python3 tools/icons/build_icons.py --check           # fail if icons.bin is stale
 
-Manifest (`assets/icons/manifest.json`): `{"icons": {"<IconVariant>": "<svg path>"}}`,
+Manifest (`assets/icons/manifest.json`): `{"icons": {"<IconVariant>": "<svg path>"}, "fit": {"<IconVariant>": 28}}`
+(`fit`: how large the glyph gets, of 36; without one it is as in the file),
 SVG paths relative to `assets/icons/`. The key is the `bae_ui::icons::Icon` variant
 name.
 
@@ -760,11 +761,31 @@ def contact_sheet(icons, path, sizes=(16, 18, 32)):
 
 # ---------------------------------------------------------------- main ----
 
+def fit(icon, side):
+    """The glyph in the middle of its square, its longer side `side` of 36: icons that stand side by side look
+    equally large, whatever room their files leave around them."""
+    view, layers = icon
+    points = [p for _, _, subpaths in layers for sp in subpaths for p in flatten(sp)]
+    low = [min(p[i] for p in points) for i in (0, 1)]
+    high = [max(p[i] for p in points) for i in (0, 1)]
+    scale = side * view / 36 / max(high[0] - low[0], high[1] - low[1])
+    move = [view / 2 - scale * (low[i] + high[i]) / 2 for i in (0, 1)]
+    m = (scale, 0, 0, scale, *move)
+    placed = [
+        (color, alpha, [(apply(m, start), [(s[0],) + tuple(apply(m, p) for p in s[1:]) for s in segs], closed)
+                        for start, segs, closed in subpaths])
+        for color, alpha, subpaths in layers
+    ]
+    return view, placed
+
+
 def build(manifest_path):
     manifest = json.loads(Path(manifest_path).read_text())
     icons = {}
     for name, rel in manifest["icons"].items():
         icons[name] = load_svg(ICON_DIR / rel)
+    for name, side in manifest.get("fit", {}).items():
+        icons[name] = fit(icons[name], side)
     return icons
 
 
