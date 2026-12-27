@@ -687,7 +687,7 @@ pub(crate) fn remove_all_enabled(cx: &bae_ui::menu::MenuContext<'_>) -> bool {
 /// How an effect's menu title sorts: as itself in English; in Chinese
 /// lowercased with each character as its pinyin, so Chinese names fall among
 /// the Latin ones as in AE 26 (场深度 before Cryptomatte, #730).
-fn menu_sort_key(title: &str) -> String {
+pub(crate) fn menu_sort_key(title: &str) -> String {
     if bae_ui::i18n::lang() != bae_ui::i18n::Lang::Zh {
         return title.to_owned();
     }
