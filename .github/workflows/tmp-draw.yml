@@ -1,0 +1,34 @@
+name: tmp bai package walk
+on: { push: { branches: ['tmp/draw-walkpkg*'] } }
+permissions: { contents: read, actions: read }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          gh run download 52127348019 --name bai-trial-2026-12-27 --dir package
+          Get-ChildItem package
+          Expand-Archive (Get-Item package/*.zip) unpacked
+          Get-ChildItem -Recurse unpacked | Select-Object FullName, Length
+          $env:PYTHONUTF8 = '1'
+          $exe = (Get-ChildItem -Recurse unpacked -Filter bai.exe)[0].FullName
+          python -u tools/windows/walk_bai.py $exe out --lang zh-CN 2>&1 | Tee-Object out.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk
+          path: |
+            out.txt
+            out/**/*.txt
+            out/**/*.png
+            out/**/*.log
+            out/walk.*
+          retention-days: 3
