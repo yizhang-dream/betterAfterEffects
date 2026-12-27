@@ -18,7 +18,7 @@ use crate::markers;
 use crate::monitor::cut_of;
 use crate::project;
 use crate::session::{Deck, EditSession, Points, SharedEdit, Tool};
-use crate::timeline::{HIGH, LARGE, LOW, ROW, fit, zoom};
+use crate::timeline::{HIGH, LARGE, LOW, ROW, fit, look_at};
 
 pub(crate) const TOOL: &str = "edit.tool";
 pub(crate) const GO: &str = "edit.go";
@@ -65,8 +65,12 @@ const LIFT: &str = "edit.lift";
 const TO_PLAYHEAD: &str = "edit.trim_to_playhead";
 const EXTEND: &str = "edit.extend_edit";
 const MATCH_FRAME: &str = "edit.match_frame";
+pub(crate) const NEW_BIN: &str = "edit.new_bin";
 const LINKED: &str = "edit.linked";
+const MARKERS_ALONG: &str = "edit.markers_along";
+const FOLLOW: &str = "edit.follow";
 const SELECT_LABEL: &str = "edit.select_label_group";
+const SELECT_MATCHING: &str = "edit.select_matching";
 pub(crate) const CLIP_SET: &str = "edit.clip_set";
 const REVEAL: &str = "edit.reveal";
 const NUDGE: &str = "edit.nudge";
@@ -160,6 +164,11 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
         project::ask(shared, cx);
         return true;
     }
+    if action.id == NEW_BIN {
+        drop(session);
+        project::new_bin(shared, cx, action.params["with"] == "selection");
+        return true;
+    }
     session.sync(cx.stage);
     let params = &action.params;
     let word = |key: &str| params.get(key).and_then(Value::as_str);
@@ -221,7 +230,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 session.go_to(to);
             }
         }
-        CLOSE_GAP => cx.invoke_with("gap.close", json!({ "sequence": sequence })),
+        CLOSE_GAP => cx.invoke_with("gap.close", session.along(json!({ "sequence": sequence }))),
         STEP => session.step(number("frames")),
         PLAY => match session.plays() {
             Some(_) => session.stop(),
@@ -297,20 +306,25 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             cx.invoke_with("sequence.mark", params);
         }
         ZOOM_IN | ZOOM_OUT => {
-            let times = if action.id == ZOOM_IN { 1.5 } else { 1.0 / 1.5 };
+            // (Twice as large, the playhead in the middle as far as that goes: PR-TIMELINE-270 to
+            // 274.)
+            let times = if action.id == ZOOM_IN { 2.0 } else { 0.5 };
             if let Some(view) = session.view() {
-                zoom(view, times, view.playhead);
+                look_at(view, view.scale * times, view.playhead);
             }
         }
         ZOOM_FIT => {
             let long = session.timeline().map_or(Time::ZERO, |t| t.duration());
             if let Some(view) = session.view() {
-                match view.before_fit.take() {
-                    Some((scale, from)) => (view.scale, view.from) = (scale, from),
-                    None => {
-                        view.before_fit = Some((view.scale, view.from));
-                        fit(view, long, view.wide);
+                // (Pressed again it goes back; where it was zoomed since, it fits again:
+                // PR-TIMELINE-275.)
+                let (now, before) = ((view.scale, view.from), view.before_fit.take());
+                fit(view, long, view.wide);
+                match before {
+                    Some(before) if now == (view.scale, view.from) => {
+                        (view.scale, view.from) = before;
                     }
+                    _ => view.before_fit = Some(now),
                 }
             }
         }
@@ -370,6 +384,16 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 session.selected = same.map(|c| c.path.clone()).collect();
             }
         }
+        SELECT_MATCHING => {
+            // (All that show the same source, whatever part of it: PR-PROJECT-171, 174 and 176.)
+            if let Some(t) = session.timeline() {
+                let of = |c: &PrimPath| t.clip(c)?.1.source.as_ref();
+                let own: std::collections::HashSet<_> = chosen.iter().filter_map(of).collect();
+                let is = |c: &&Clip| c.source.as_ref().is_some_and(|s| own.contains(s));
+                let all = t.tracks.iter().flat_map(|t| t.clips()).filter(is);
+                session.selected = all.map(|c| c.path.clone()).collect();
+            }
+        }
         INSERT | OVERWRITE => {
             let mode = match action.id == INSERT {
                 true => "insert",
@@ -378,18 +402,20 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             place(&mut session, mode, cx);
         }
         TRANSITION => {
+            // (Both are one step to undo: PR-TIMELINE-295.)
+            let group = bae_model::UndoGroup::new();
             for (sound, of) in [(false, "video"), (true, "audio")] {
                 if word("of").is_some_and(|w| w != of) {
                     continue;
                 }
-                let ends = effects::meant(&session, sound);
+                let ends = effects::meant(&session, sound, word("of").is_some());
                 // (Both are asked for: what there is of them is enough.)
                 if ends.is_empty() && word("of").is_none() {
                     continue;
                 }
                 let name = &session.fades[usize::from(sound)];
                 let align = bae_edit::Align::Center;
-                effects::put_transition(name, &ends, session.fade_long, align, cx);
+                effects::put_transition(name, &ends, session.fade_long, (align, group), cx);
             }
         }
         MARKER => markers::run(&mut session, word("what").unwrap_or("add"), cx),
@@ -414,14 +440,22 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 .timeline()
                 .map(|t| t.tracks[track].info.path.clone());
             let params = json!({"sequence": sequence, "track": track, "at": gap.start});
-            cx.invoke_with("gap.close", params);
+            cx.invoke_with("gap.close", session.along(params));
         }
         CLEAR | RIPPLE_DELETE if chosen.is_empty() => cx.notice("No clip is selected."),
         CLEAR | RIPPLE_DELETE => {
             let ripple = action.id == RIPPLE_DELETE;
             // (What is linked is selected with it: a picture alone goes alone, PR-TIMELINE-161.)
             let params = json!({"clips": chosen, "ripple": ripple, "linked": false});
-            cx.invoke_with("clip.delete", params);
+            cx.invoke_with("clip.delete", session.along(params));
+            // (To where they began, and there it stays when that is undone: PR-TIMELINE-303 to 306.)
+            let began = session.timeline().and_then(|t| {
+                let all = chosen.iter().filter_map(|c| Some(t.clip(c)?.1));
+                all.map(|c| c.place.start()).min()
+            });
+            if let Some(began) = began.filter(|_| ripple) {
+                session.go_to(began);
+            }
         }
         CUT | COPY | ENABLE if chosen.is_empty() => cx.notice("No clip is selected."),
         CUT | COPY => {
@@ -453,7 +487,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 "video": video, "audio": audio,
                 "mode": if insert { "insert" } else { "overwrite" },
             });
-            cx.invoke_with("clip.paste", params);
+            cx.invoke_with("clip.paste", session.along(params));
             session.pasted(at, at + long);
             session.go_to(at + long);
         }
@@ -497,6 +531,11 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             cx.invoke_with("clip.link", json!({"clips": chosen, "on": on}));
         }
         LINKED => session.linked = !session.linked,
+        MARKERS_ALONG => session.markers_along = !session.markers_along,
+        FOLLOW => {
+            session.follows = !session.follows;
+            session.follow();
+        }
         CLIP_SET | REVEAL if chosen.is_empty() => cx.notice("No clip is selected."),
         CLIP_SET => {
             let value = json!(set_to(params));
@@ -590,7 +629,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 "sequence": sequence, "from": from, "to": to, "tracks": tracks,
                 "close": close, "clear_marks": lifts,
             });
-            cx.invoke_with("sequence.remove_range", params);
+            cx.invoke_with("sequence.remove_range", session.along(params));
             // (What was before it is there now.)
             if lifts || (close && from < now) {
                 session.go_to(from);
@@ -620,11 +659,12 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 return true;
             };
             if cut != now {
-                cx.invoke_with("clip.trim", trim(&points, now - cut));
+                cx.invoke_with("clip.trim", session.along(trim(&points, now - cut)));
             }
         }
         MATCH_FRAME if word("to") == Some("sequence") => {
-            // The first place where the picture of the source monitor is in the sequence.
+            // The next place after the playhead where the picture of the source monitor is in the
+            // sequence, else the first (PR-SOURCE-MONITOR-328 and 329).
             let source = session.source.clone();
             let looked = source.map(|s| {
                 let source = s.lock();
@@ -642,8 +682,11 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 let (from, to) = p.source_range(frame);
                 from <= at && at < to
             });
-            match there.map(|p| p.time_of(at)).min() {
-                Some(to) => session.go_to(to),
+            let there: Vec<_> = there.map(|p| p.time_of(at)).collect();
+            let now = session.playhead();
+            let next = there.iter().filter(|t| **t > now).min();
+            match next.or(there.iter().min()) {
+                Some(to) => session.go_to(*to),
                 None => cx.notice("What is in the source monitor is not in the sequence."),
             }
         }
@@ -741,7 +784,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
                 return true;
             };
             let by = Time(frame.map_or(0, |f| f.0) * number("by"));
-            cx.invoke_with("clip.trim", trim(&points, by));
+            cx.invoke_with("clip.trim", session.along(trim(&points, by)));
             session.follows_cut = session.trims.is_some();
         }
         GROUP if chosen.is_empty() => cx.notice("No clip is selected."),
@@ -782,7 +825,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
             if params.get("insert").and_then(Value::as_bool) == Some(true) {
                 own["insert"] = json!(HELD);
             }
-            cx.invoke_with("clip.hold_frame", own);
+            cx.invoke_with("clip.hold_frame", session.along(own));
         }
         FIT_FRAME => {
             let Some(t) = session.timeline() else {
@@ -1071,7 +1114,7 @@ pub(crate) fn placing(
 fn place(session: &mut EditSession, mode: &'static str, cx: &mut PanelContext<'_>) {
     match placing(session, mode, None, cx.stage) {
         Ok((params, end)) => {
-            cx.invoke_with("clip.place", params);
+            cx.invoke_with("clip.place", session.along(params));
             // On to where it ends, for the next one.
             session.go_to(end);
         }
