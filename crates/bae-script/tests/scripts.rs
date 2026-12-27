@@ -210,6 +210,10 @@ fn script_windows_have_sizes() {
         var text = help.add("statictext", undefined, long, {multiline: true}), given = help.add("statictext", [15, 15, 315, 95], long, {multiline: true});
         var two = help.add("statictext", undefined, "one\ntwo", {multiline: true}), one = help.add("statictext", undefined, "one\ntwo");
         help.layout.layout(true);
+        var rows = new Window("palette", "Rows"), find = rows.add("statictext", undefined, "Find:"), replace = rows.add("statictext", undefined, "Replacement:");
+        find.preferredSize.width = replace.preferredSize.width;
+        rows.layout.layout(true);
+        r.push(find.size.width === replace.size.width && find.size.width > 50, String(rows.add("button", undefined, "OK").preferredSize));
         r.push(text.size.width, text.size.height > 300, String(given.size), two.size.height, one.size.height);
         r
     "#);
@@ -221,14 +225,14 @@ fn script_windows_have_sizes() {
             "200,40",
             "80,31",
             "200,40",
-            "230,60",
+            "234,72",
             "15,61",
-            "260,136",
+            "264,148",
             80,
             30,
-            "230,30",
+            "234,30",
             30,
-            "230,60",
+            "234,72",
             "1,2,78,22",
             78,
             2,
@@ -237,6 +241,8 @@ fn script_windows_have_sizes() {
             "370,128",
             "0,97",
             "370,31",
+            true,
+            "80,31",
             200,
             true,
             "300,80",

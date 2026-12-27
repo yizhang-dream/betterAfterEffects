@@ -348,15 +348,31 @@ fn palette(ctx: &egui::Context, cx: &mut PanelContext<'_>, window: &ScriptWindow
     let id = window_id(window, root);
     let mut open = true;
     let mut frame = egui::Window::new(label(root)).id(id).open(&mut open);
-    // As large as the script made it, as in AE.
-    let size = pair(&root["size"]).filter(|s| s.x > 0. && s.y > 0.);
-    if let Some(size) = size {
+    // As large as the script made it, as in AE. The user changes that only where it says so.
+    let size = pair(&root["size"]).unwrap_or_default().round();
+    if root["resizes"] == true {
         frame = frame.default_size(size);
+        // The script has given it another size than the user.
+        if !is_away(window) && told(ctx, id).is_some_and(|told| told != size) {
+            frame = frame.min_size(size).max_size(size);
+            tell(ctx, id, size);
+        }
+    } else {
+        frame = frame.resizable(false);
     }
     frame.show(ctx, |ui| draw_window(ui, cx, window, root));
     if !open && !is_away(window) {
         send(cx, window, json!({"close": true, "id": root["id"]}));
     }
+}
+
+/// The size of a window its script knows.
+fn told(ctx: &egui::Context, id: egui::Id) -> Option<egui::Vec2> {
+    ctx.data(|d| d.get_temp(id.with("size")))
+}
+
+fn tell(ctx: &egui::Context, id: egui::Id, size: egui::Vec2) {
+    ctx.data_mut(|d| d.insert_temp(id.with("size"), size));
 }
 
 fn window_id(window: &ScriptWindow, root: &Value) -> egui::Id {
@@ -366,6 +382,22 @@ fn window_id(window: &ScriptWindow, root: &Value) -> egui::Id {
 /// Draws `root`, one of the windows [`shown`] has. While the script is away it looks as before,
 /// but does not answer: nobody hears the events.
 fn draw_window(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, w: &ScriptWindow, root: &Value) {
+    if root["resizes"] == true && !is_away(w) {
+        let id = window_id(w, root);
+        let size = ui.available_size().round();
+        let known = told(ui.ctx(), id).or(pair(&root["size"]).map(egui::Vec2::round));
+        if known != Some(size) {
+            tell(ui.ctx(), id, size);
+            let value = [size.x, size.y];
+            send(
+                cx,
+                w,
+                json!({"id": root["id"], "kind": "onResize", "value": value}),
+            );
+        } else if told(ui.ctx(), id).is_none() {
+            tell(ui.ctx(), id, size);
+        }
+    }
     ui.scope(|ui| {
         if is_away(w) {
             ui.visuals_mut().disabled_alpha = 1.0;
@@ -467,6 +499,8 @@ fn pair(v: &Value) -> Option<egui::Vec2> {
 /// counted from in one that has a frame (AE 26.2.1 on a Mac).
 const TITLE: f32 = 10.;
 const INSIDE: f32 = 2.;
+/// How high the tabs are above what the chosen one holds.
+const TABS: f32 = 34.;
 
 /// A panel's frame over `rect`, its title in a gap of the top line.
 fn panel_frame(
@@ -570,6 +604,38 @@ fn slider(
     r
 }
 
+/// The controls in the container `node`, which is at `rect`: each where the script's layout put it,
+/// `from` its corner.
+fn inside(
+    ui: &mut egui::Ui,
+    cx: &mut PanelContext<'_>,
+    window: &ScriptWindow,
+    node: &Value,
+    rect: egui::Rect,
+    from: egui::Vec2,
+) {
+    let clip = ui.clip_rect().intersect(rect);
+    for child in node["children"].as_array().into_iter().flatten() {
+        let (Some(at), Some(size)) = (pair(&child["at"]), pair(&child["size"])) else {
+            continue;
+        };
+        // A line of text is in the middle of its height.
+        let line = match child["type"].as_str() {
+            Some("statictext") => child["multiline"] != true,
+            Some("checkbox" | "radiobutton" | "dropdownlist") => true,
+            _ => false,
+        };
+        let layout = match line {
+            true => egui::Layout::left_to_right(egui::Align::Center),
+            false => egui::Layout::top_down(egui::Align::Min),
+        };
+        let at = egui::Rect::from_min_size(rect.min + from + at, size);
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(at).layout(layout));
+        ui.set_clip_rect(clip);
+        draw(&mut ui, cx, window, child);
+    }
+}
+
 fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, node: &Value) {
     let id = node["id"].as_u64().unwrap_or_default();
     ui.push_id((window.id, id), |ui| {
@@ -594,121 +660,53 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
             let mut response = None;
             match node["type"].as_str().unwrap_or_default() {
                 "tabbedpanel" => {
+                    let (rect, _) =
+                        ui.allocate_exact_size(size.unwrap_or_default(), egui::Sense::hover());
                     if let Some(tabs) = node["items"].as_array() {
-                        ui.horizontal_wrapped(|ui| {
-                            for (i, tab) in tabs.iter().enumerate() {
-                                let selected = node["selection"] == i;
-                                if ui
-                                    .selectable_label(selected, tab.as_str().unwrap_or(""))
-                                    .clicked()
-                                    && !selected
-                                {
-                                    event(cx, "onChange", json!(i));
-                                }
+                        let line = egui::Layout::left_to_right(egui::Align::Center);
+                        let head =
+                            egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 26.));
+                        let head = egui::UiBuilder::new().max_rect(head).layout(line);
+                        let ui = &mut ui.new_child(head);
+                        for (i, tab) in tabs.iter().enumerate() {
+                            let selected = node["selection"] == i;
+                            let text = tab.as_str().unwrap_or("");
+                            if ui.selectable_label(selected, text).clicked() && !selected {
+                                event(cx, "onChange", json!(i));
                             }
-                        });
+                        }
                     }
-                    if let Some(child) = node["children"].get(0) {
-                        draw(ui, cx, window, child);
-                    }
+                    inside(ui, cx, window, node, rect, egui::vec2(0., TABS));
+                    return;
                 }
                 "dialog" | "palette" | "window" | "panel" | "group" | "tab" => {
-                    let stroke = if node["border"] == true {
+                    let framed = node["border"] == true;
+                    let stroke = if framed {
                         egui::Stroke::new(1., look::PANEL_BORDER)
                     } else {
                         egui::Stroke::NONE
                     };
                     let fill = color(&node["background"]).unwrap_or(egui::Color32::TRANSPARENT);
-                    let children = node["children"]
-                        .as_array()
-                        .map(Vec::as_slice)
-                        .unwrap_or_default();
-                    if node["flow"] == false {
-                        // No layout reached this container: children sit at their
-                        // bounds, from its top-left corner, clipped to it.
-                        let titled = node["type"] == "panel" && !text.is_empty();
-                        let framed = node["border"] == true;
-                        let top = if titled { TITLE } else { 0. };
-                        let inside = match framed {
-                            true => egui::vec2(INSIDE, if titled { TITLE + 1. } else { INSIDE }),
-                            false => egui::vec2(0., top),
-                        };
-                        let place = |c: &Value| {
-                            let at = pair(&c["at"])?.to_pos2() + inside;
-                            Some(egui::Rect::from_min_size(at, pair(&c["size"])?))
-                        };
-                        let extent = children
-                            .iter()
-                            .filter_map(place)
-                            .fold(egui::Vec2::ZERO, |e, r| e.max(r.max.to_vec2()));
-                        let (rect, _) =
-                            ui.allocate_exact_size(size.unwrap_or(extent), egui::Sense::hover());
-                        let mut frame = rect;
-                        frame.min.y = (rect.top() + top).min(rect.bottom());
-                        let title = if titled { rich(text) } else { rich("") };
-                        panel_frame(ui, frame, title.into(), fill, stroke);
-                        let clip = ui.clip_rect().intersect(rect);
-                        for child in children {
-                            let Some(r) = place(child) else { continue };
-                            let mut child_ui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(r.translate(rect.min.to_vec2()))
-                                    .layout(egui::Layout::top_down(egui::Align::Min)),
-                            );
-                            child_ui.set_clip_rect(clip);
-                            draw(&mut child_ui, cx, window, child);
-                        }
-                        return;
-                    }
-                    let m =
-                        |i: usize| node["margins"][i].as_f64().unwrap_or(0.).clamp(0., 127.) as i8;
-                    egui::Frame::NONE
-                        .fill(fill)
-                        .stroke(stroke)
-                        .corner_radius(look::PANEL_RADIUS)
-                        .inner_margin(egui::Margin {
-                            left: m(0),
-                            top: m(1),
-                            right: m(2),
-                            bottom: m(3),
-                        })
-                        .show(ui, |ui| {
-                            if node["type"] == "panel" && !text.is_empty() {
-                                ui.label(rich(text));
-                            }
-                            let row = node["orientation"] == "row";
-                            let align = &node["alignChildren"];
-                            let align = align
-                                .as_str()
-                                .or_else(|| align[usize::from(row)].as_str())
-                                .unwrap_or("left");
-                            let cross = match align {
-                                "center" => egui::Align::Center,
-                                "right" | "bottom" => egui::Align::Max,
-                                _ => egui::Align::Min,
-                            };
-                            let layout = if row {
-                                egui::Layout::left_to_right(cross)
-                            } else {
-                                egui::Layout::top_down(cross)
-                            };
-                            let spacing = node["spacing"].as_f64().unwrap_or(6.).max(0.) as f32;
-                            ui.spacing_mut().item_spacing = egui::Vec2::splat(spacing);
-                            let width = if !row && align == "fill" {
-                                ui.available_width().min(480.)
-                            } else {
-                                0.
-                            };
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(width, 0.),
-                                layout.with_cross_justify(align == "fill"),
-                                |ui| {
-                                    for child in children {
-                                        draw(ui, cx, window, child);
-                                    }
-                                },
-                            );
-                        });
+                    let titled = node["type"] == "panel" && !text.is_empty();
+                    let top = if titled { TITLE } else { 0. };
+                    let from = match (framed, titled) {
+                        (true, true) => egui::vec2(INSIDE, TITLE + 1.),
+                        (true, false) => egui::vec2(INSIDE, INSIDE),
+                        (false, _) => egui::vec2(0., top),
+                    };
+                    let extent = || {
+                        (node["children"].as_array().into_iter().flatten())
+                            .filter_map(|c| Some(pair(&c["at"])? + pair(&c["size"])? + from))
+                            .fold(egui::Vec2::ZERO, egui::Vec2::max)
+                    };
+                    let size = size.unwrap_or_else(extent);
+                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    let mut frame = rect;
+                    frame.min.y = (rect.top() + top).min(rect.bottom());
+                    let title = if titled { rich(text) } else { rich("") };
+                    panel_frame(ui, frame, title.into(), fill, stroke);
+                    inside(ui, cx, window, node, rect, from);
+                    return;
                 }
                 "button" => {
                     let button = egui::Button::new(rich(text));
@@ -810,22 +808,12 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     response = Some(r);
                 }
                 "statictext" => {
-                    // One line, unless the script asks for more: then as wide as it says, or 200
-                    // (AE 26).
+                    // One line, unless the script asks for more (AE).
                     let label = egui::Label::new(rich(text));
-                    response = Some(if node["multiline"] == true {
-                        let size = size.unwrap_or_default();
-                        let width = if size.x > 0. { size.x } else { 200. };
-                        let lines = egui::Layout::top_down(egui::Align::Min);
-                        ui.allocate_ui_with_layout(egui::vec2(width, size.y), lines, |ui| {
-                            ui.set_max_width(width);
-                            ui.set_min_height(size.y);
-                            ui.add(label)
-                        })
-                        .inner
-                    } else {
-                        ui.add(label.extend())
-                    });
+                    response = Some(ui.add(match node["multiline"] == true {
+                        true => label,
+                        false => label.extend(),
+                    }));
                 }
                 "edittext" => {
                     let mut value = text.to_owned();
@@ -844,8 +832,6 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     .interactive(node["readonly"] != true);
                     if let Some(s) = fixed {
                         edit = edit.desired_width(s.x);
-                    } else if let Some(chars) = node["characters"].as_f64() {
-                        edit = edit.desired_width(chars as f32 * 7.);
                     }
                     let r = if let Some(size) = fixed {
                         ui.add_sized(size, edit)
@@ -917,7 +903,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                     };
                     if node["type"] != "dropdownlist" {
                         egui::ScrollArea::vertical()
-                            .max_height(fixed.map_or(160., |s| s.y))
+                            .auto_shrink(false)
                             .show(ui, choices);
                     } else {
                         let value = selected
@@ -925,6 +911,7 @@ fn draw(ui: &mut egui::Ui, cx: &mut PanelContext<'_>, window: &ScriptWindow, nod
                             .and_then(Value::as_str)
                             .unwrap_or_default();
                         egui::ComboBox::from_id_salt("choices")
+                            .width(ui.available_width())
                             .selected_text(value)
                             .show_ui(ui, choices);
                     }
