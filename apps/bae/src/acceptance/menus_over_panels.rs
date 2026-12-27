@@ -81,6 +81,12 @@ fn front(h: &Ui) -> String {
     h.state().workspace.focused_kind().unwrap_or_default()
 }
 
+fn bring(h: &mut Ui, panel: &str) {
+    h.state_mut().workspace.focus_panel(panel);
+    settle(h);
+    assert_eq!(front(h), panel);
+}
+
 fn said(h: &Ui) -> &str {
     &h.state().status.notice
 }
@@ -129,7 +135,7 @@ fn the_menu_of_a_layer_is_the_timelines_over_the_project_panel_too() {
     }
 
     // Pressed by a screen reader.
-    h.state_mut().workspace.focus_panel("timeline");
+    bring(&mut h, "timeline");
     right_click(&mut h, rows[0]);
     let guide = h.root().query_all_by_label(tr("Guide Layer")).next();
     guide.expect("the menu's line").click_accesskit();
@@ -157,15 +163,14 @@ fn the_layer_menu_with_each_panel_in_front() {
     let (mut h, rows) = two_of_three_layers();
     let mut guides = false;
     for panel in ["timeline", "composition", "effect_controls", "effects"] {
-        to_front(&mut h, panel);
-        assert_eq!(front(&h), panel);
+        bring(&mut h, panel);
         assert!(native_menu(&mut h, GUIDE, ""), "greyed over {panel}");
         settle(&mut h);
         guides = !guides;
         assert_eq!(on(&h, "guide"), [guides, guides, false], "{panel}");
         assert_eq!(said(&h), "", "{panel}");
     }
-    to_front(&mut h, "project");
+    bring(&mut h, "project");
     assert!(!native_menu(&mut h, GUIDE, ""));
     // A key given to it says where it works; a click there, and it does.
     let inv = h.state().menu_item(GUIDE).invocation;

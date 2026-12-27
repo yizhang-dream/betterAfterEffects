@@ -2132,6 +2132,7 @@ Conventions used below: "AE" means the current After Effects release (26.x/27.0,
   - It still evaluates (expressions may reference it; it can still be a parent).
   - Used as a track matte (AE 26.2.1): where the guide is not drawn (output, with Guide Layers at Current Settings too, and nested) the matte is empty and the layer that uses it is gone.
   - A guide adjustment layer adjusts nothing where it is not drawn; a soloed guide layer still hides the other layers there (AE 26.2.1).
+  - Its sound goes by the same rule (AE 26.2.1, render queue to AIFF): silent in output and in the comps it is nested in, heard in output with Guide Layers at Current Settings when it is in the top-level comp. Soloed, it silences the other layers although it is not heard itself.
   - Timeline shows a guide-layer icon next to the layer name.
 - **Priority:** P1
 - **Owner:** bae-model (+ bae-render)

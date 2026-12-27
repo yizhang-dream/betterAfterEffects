@@ -316,6 +316,11 @@ pub trait CompEvaluator {
         true
     }
 
+    /// Whether the comp's own guide layers are heard (Render Settings ▸ Guide Layers).
+    fn guides_count(&self) -> bool {
+        false
+    }
+
     /// Drops whatever `event` makes stale. Default: nothing is cached.
     fn invalidate(&mut self, _event: &StageEvent) {}
 
