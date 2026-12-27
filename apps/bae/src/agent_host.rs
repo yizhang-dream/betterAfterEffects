@@ -89,6 +89,8 @@ pub struct AgentService {
     mailbox: Arc<Mailbox>,
     /// Draws `render_frame` images (the compositor; a placeholder without one).
     renderer: Mutex<Option<Arc<dyn FrameRenderer>>>,
+    /// Tracks motion (`track_start`).
+    analyses: Mutex<Option<Arc<dyn bae_agent::Analyses>>>,
     state: Mutex<State>,
 }
 
@@ -107,6 +109,7 @@ impl AgentService {
             audit,
             mailbox: Arc::new(Mailbox::new()),
             renderer: Mutex::new(None),
+            analyses: Mutex::new(None),
             state: Mutex::new(State::default()),
         }
     }
@@ -119,6 +122,11 @@ impl AgentService {
     /// What draws frames for agents connecting from now on.
     pub fn set_renderer(&self, renderer: Arc<dyn FrameRenderer>) {
         *lock(&self.renderer) = Some(renderer);
+    }
+
+    /// What tracks motion for agents connecting from now on.
+    pub fn set_analyses(&self, analyses: Arc<dyn bae_agent::Analyses>) {
+        *lock(&self.analyses) = Some(analyses);
     }
 
     pub fn mailbox(&self) -> &Arc<Mailbox> {
@@ -140,9 +148,13 @@ impl AgentService {
         let mailbox = self.mailbox.clone();
         let audit = self.audit.clone();
         let renderer = lock(&self.renderer).clone();
+        let analyses = lock(&self.analyses).clone();
         let started = Endpoint::start(0, http::new_token(), move || {
-            let server = BaeMcpServer::with_host(mailbox.clone(), app_options())
+            let mut server = BaeMcpServer::with_host(mailbox.clone(), app_options())
                 .with_audit_log(audit.clone());
+            if let Some(analyses) = &analyses {
+                server = server.with_analyses(analyses.clone());
+            }
             match &renderer {
                 Some(renderer) => server.with_renderer(renderer.clone()),
                 None => server,

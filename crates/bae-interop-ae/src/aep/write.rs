@@ -694,7 +694,7 @@ impl<'a> Index<'a> {
         Some((id, Some(n as u32)))
     }
     fn folder(&mut self, path: &str, out: &mut Chunks, depth: u32) -> Result<()> {
-        if depth > 48 {
+        if depth > crate::aep::DEEPEST_FOLDER {
             return Err(format_error("folders nested too deeply"));
         }
         let Some(paths) = self.folders.remove(path) else {

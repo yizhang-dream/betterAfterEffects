@@ -1621,6 +1621,7 @@ fn compile_layer(
         if !ev.is_a(&PrimType::EFFECT) {
             return None;
         }
+        crate::effect_params::meet_effect(&ev);
         let et = &PrimType::EFFECT;
         let mut names: Vec<String> = ev.attr_names().into_iter().map(str::to_owned).collect();
         for n in override_names(&ep) {

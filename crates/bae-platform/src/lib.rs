@@ -11,11 +11,13 @@
 //!   emergency-save callbacks so the user's project survives a crash.
 //! * [`single_instance`] — one GUI instance per user.
 //! * [`settings`] — versioned JSON settings files with migration and atomic writes.
+//! * [`background`] — whether work goes on that would be lost if the program ended now.
 //! * [`cli`] — the `bae` command line with an extensible subcommand registry.
 //! * [`clipboard`] — vector artwork other programs copied.
 //! * [`console`] — Windows console attachment for the GUI-subsystem binary.
 
 mod awake;
+pub mod background;
 pub mod cli;
 pub mod clipboard;
 #[cfg(windows)]
@@ -30,8 +32,11 @@ pub mod process;
 pub mod registry;
 pub mod settings;
 pub mod single_instance;
+pub mod sound;
 mod stack;
 mod time;
+#[cfg(windows)]
+pub mod unseen;
 pub use awake::KeepAwake;
 
 pub use cli::{CliSubcommand, GlobalOptions, Invocation};

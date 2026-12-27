@@ -12,6 +12,7 @@
 | 数据图表动画 | 4–8 秒 | [data-chart.md](data-chart.md) |
 | UI 动效 | 视交互步骤 | [ui-motion.md](ui-motion.md) |
 | 分镜生成动态分镜 | 视分镜表 | [animatic.md](animatic.md) |
+| 把图或字挂到实拍上（跟踪） | 视素材 | [hang-on-footage.md](hang-on-footage.md) |
 | 交接给 AE 用户 | — | [handoff-ae.md](handoff-ae.md) |
 
 ## 配方的统一格式

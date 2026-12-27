@@ -56,7 +56,8 @@
 | 新建工程层 | `sublayer_create` | 不用 | 可用 |
 | 切换编辑目标 | `sublayer_set_edit_target` | **不用**（会话开始时就是自己的提案层） | 可用 |
 | 下推覆盖 / 合并工程层 | `opinion_move` / `sublayer_merge` | 不用，这是人审核时的操作 | 可用 |
-| 接受 / 拒绝提案 | `proposal_accept` / `proposal_reject`（17） | **不用**，这是用户的决定 | 可用 |
+| 把被更强的层盖住的修改移进那一层（界面上的“改在那一层”） | `opinion_move_up` | 不用，这是用户的操作 | 可用 |
+| 接受 / 拒绝提案、对提议后被改过的属性改用提议的值 | `proposal_accept` / `proposal_reject` / `proposal_use_proposed`（17） | **不用**，这是用户的决定 | 可用 |
 
 **删除、移动、改名是命名空间操作。** `prim_delete`、`prim_move`、`prim_rename` 作用于层叠里**所有**在该路径上有意见的工程层——对别人定义的节点做这三个操作，就是在改别人的层。Agent 只对自己在提案层里新建（`def`）的节点使用它们；需要从画面里去掉别人的节点、或改别人节点的名字时，先问用户。（权限是"只写自己的层"时，服务器会在写入前拒绝这类调用。）
 
@@ -85,6 +86,12 @@
 | 预合成 | `layer_precompose` | — | **未提供**（12 下一阶段） |
 | 添加合成标记 / 图层标记 | `marker_add` | — | **未提供**（12 下一阶段） |
 | 给文本图层添加动画制作工具 | `text_add_animator` | — | **未提供**（12 下一阶段） |
+| 新建跟踪器 / 改它的方式和目标 / 把结果写到目标上 | `tracker_create` / `tracker_configure` / `tracker_apply` | `layer`、`center`（素材像素）/ `tracker`、`values` / `tracker`、`axes`（`xy` / `x` / `y`） | 可用 |
+| 开始分析：跟踪点、蒙版、三维摄像机、画面稳定 | `track_start` | `targets`、`frame`（合成帧号）、`direction`（`forward` / `backward` / `both`）、`method`（只有蒙版用） | 可用，没有窗口也能用。立即返回 `job` |
+| 问进度；算完就写进工程（一步，能撤销） | `track_status` | `job`、`wait_seconds`（默认 20） | 可用。`done` 时带每一帧的可信度 |
+| 停下分析 | `track_cancel` | `job`、`keep`（留下已经算好的帧） | 可用 |
+
+跟踪的完整做法见 [把图或字挂到实拍上](recipes/hang-on-footage.md)。
 
 `key_ease` 只设影响、速度固定为 0，正好覆盖指南的缓动预设（见 [03 动画规范](03-animation.md) 2.4）。`key_delete` 和 02 的 `key_remove` 的区别：删光关键帧时 `key_delete` 会关掉秒表并保留当前值。
 

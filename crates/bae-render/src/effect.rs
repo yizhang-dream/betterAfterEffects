@@ -1292,6 +1292,14 @@ pub trait Effect: Send + Sync {
         false
     }
 
+    /// On an adjustment layer: whether it sees no more of what is below than it is asked for,
+    /// which is where the layer and its masks are (or what the effect after it needs of that),
+    /// and repeats the pixels at the edges of that. So AE's Gaussian Blur does with Repeat Edge
+    /// Pixels; Fast Box Blur sees all of the comp all the same (measured in AE 26.2.1).
+    fn sees_only_what_it_draws(&self, _instance: &RenderEffect) -> bool {
+        false
+    }
+
     /// Where the effect draws on a shape or text that covers only `ink` of
     /// the composition-sized surface its effects run on (`layer_bounds`), or
     /// `None` when it has to see all of that surface. `Some` promises the

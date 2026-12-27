@@ -18,6 +18,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 clap.workspace = true
 bae-agent.workspace = true
 bae-app.workspace = true
@@ -27,6 +28,7 @@ bae-host.workspace = true
 bae-media.workspace = true
 bae-model.workspace = true
 bae-motion.workspace = true
+bae-track.workspace = true
 bae-package.workspace = true
 bae-platform.workspace = true
 bae-prefs = { workspace = true, features = ["file"] }
@@ -38,6 +40,7 @@ bae-ui.workspace = true
 bae-render = { workspace = true, features = ["media"] }
 bae-vector = { workspace = true, features = ["render"] }
 bae-ui-motion.workspace = true
+bae-update.workspace = true
 # Sharing a project through a folder (File > Collaborate).
 # `hub`: File ▸ Collaborate's hub entries (ws://, no TLS yet).
 bae-sync = { workspace = true, features = ["hub"] }
