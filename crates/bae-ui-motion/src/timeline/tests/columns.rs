@@ -277,7 +277,8 @@ fn names_never_reach_into_the_values() {
     let check = |h: &H, end: f32, when: &str| {
         let all = h.painted_text.as_ref().unwrap();
         let fill = text(h, "Edit Gradient...")[0].center().y;
-        let rows = all.iter().filter(|(_, r)| r.center().y > fill - 200.0);
+        let footer = text(h, "Frame Render Time:")[0].top();
+        let rows = (all.iter()).filter(|(_, r)| (fill - 200.0..footer).contains(&r.center().y));
         let names: Vec<_> = rows.filter(|(_, r)| r.left() < end - 4.0).collect();
         assert!(names.len() > 12, "{when}: {names:?}");
         for (name, r) in names {

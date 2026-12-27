@@ -1680,11 +1680,10 @@ pub fn clipped_name(
 /// `text`, which does not fit, as [`clipped_name`] has it.
 fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
     let words = text.trim_end_matches(|c: char| c.is_ascii_digit());
-    let number = match words.len() {
-        0 => "",
-        n => &text[n..],
+    let (head, number) = match words.len() {
+        0 => (text, ""),
+        n => (words.trim_end(), &text[n..]),
     };
-    let head = words.trim_end();
     let ends = head.char_indices().rev().map(|(end, _)| end);
     ends.map(|end| format!("{}…{number}", head[..end].trim_end()))
         .chain(["…".to_owned()])
