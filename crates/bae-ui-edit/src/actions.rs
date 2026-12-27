@@ -521,6 +521,7 @@ pub(crate) fn run(shared: &SharedEdit, action: &Invocation, cx: &mut PanelContex
         NUDGE => {
             // Up is up on the screen, for sounds too; the half that has no track there stays
             // (PR-TIMELINE-179 and 180).
+            session.moves();
             let Some(t) = session.timeline() else {
                 return true;
             };
