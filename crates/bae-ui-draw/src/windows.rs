@@ -278,7 +278,12 @@ impl bae_ui::ActionHandler for Opens {
     fn handle(&self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         let about = action.params.get("about").cloned();
         let about = about.and_then(|a| serde_json::from_value(a).ok());
-        state::of(cx.resources).lock().about = about;
+        let line = action.params.get("line").and_then(Json::as_str);
+        let shared = state::of(cx.resources);
+        let mut state = shared.lock();
+        state.about = about;
+        state.warp = line.and_then(crate::effects::warp_of);
+        drop(state);
         self.0.open(&action.id)
     }
 }
@@ -373,6 +378,11 @@ pub fn register(app: &mut AppBuilder) {
             });
         }
         if effect {
+            // (All warps have one dialog, which begins with the line's.)
+            let mut item = item;
+            if crate::effects::warp_of(id).is_some() {
+                item.params = json!({ "line": id });
+            }
             return item.and_when(|cx| crate::objects::has_selection(cx.stage, cx.resources));
         }
         let needs = crate::objects::all_items().any(|i| i.id == id && i.needs);

@@ -142,6 +142,11 @@ fn effect_of(set: &Set, off: bool) -> String {
         effects::ZIG_ZAG => say("relAmount", Kind::Flag, 0.0),
         _ => {}
     }
+    if set.name == effects::WARP {
+        let style = set.values.first().map_or(1, |v| v.max(1.0) as usize);
+        let style = effects::WARPS.get(style - 1).unwrap_or(&effects::WARPS[0]);
+        let _ = write!(lines, "(Warp: {style}) /String (DisplayString) ,\r");
+    }
     format!(
         "/BasicFilter :\r({}) 1 0 /Filter ,\r{} /Visible ,\r({file}) /PluginFileName ,\r\
          /Dictionary : /NotRecorded ,\r{lines}; /Dict ;\r /Part ,\r",

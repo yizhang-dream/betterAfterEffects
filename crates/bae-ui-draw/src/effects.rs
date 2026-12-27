@@ -5,7 +5,11 @@
 // Covers in part: `ai:effect/Live Roughen`: other random numbers
 // Covers in part: `ai:effect/Live Twist`: not compared in a window yet
 // Covers in part: `ai:effect/Live Transform`: about the middle only, patterns go along, no random
-
+// Covers in part: `ai:effect/Live Deform Arc`, `ai:effect/Live Deform Arc Lower`, `ai:effect/Live Deform Arc Upper`: a bend with a distortion is a little off, not compared in a window yet
+// Covers in part: `ai:effect/Live Deform Arch`, `ai:effect/Live Deform Bulge`, `ai:effect/Live Deform Shell Lower`: a bend with a distortion is a little off, not compared in a window yet
+// Covers in part: `ai:effect/Live Deform Shell Upper`, `ai:effect/Live Deform Flag`, `ai:effect/Live Deform Wave`: a bend with a distortion is a little off, not compared in a window yet
+// Covers in part: `ai:effect/Live Deform Fish`, `ai:effect/Live Deform Rise`, `ai:effect/Live Deform Fisheye`: a bend with a distortion is a little off, not compared in a window yet
+// Covers in part: `ai:effect/Live Deform Inflate`, `ai:effect/Live Deform Squeeze`, `ai:effect/Live Deform Twist`: a bend with a distortion is a little off, not compared in a window yet
 use bae_draw::effects::{self, Set};
 use bae_model::{PrimPath, Stage, Value};
 use bae_ui::{Invocation, PanelContext};
@@ -33,7 +37,35 @@ const DIALOGS: &[(&str, &str, &str)] = &[
     ("draw.fx_twist", "ai.fx.twist", effects::TWIST),
     ("draw.fx_offset", "ai.fx.offset_path", effects::OFFSET_PATH),
     ("draw.fx_transform", "ai.fx.transform", effects::TRANSFORM),
+    ("draw.warp_arc", WARP, effects::WARP),
 ];
+
+const WARP: &str = "ai.fx.warp";
+
+/// The styles of a warp as the menu (`draw.warp_…`) and the dialog have them.
+const WARPS: &[&str] = &[
+    "arc",
+    "arc_lower",
+    "arc_upper",
+    "arch",
+    "bulge",
+    "shell_lower",
+    "shell_upper",
+    "flag",
+    "wave",
+    "fish",
+    "rise",
+    "fisheye",
+    "inflate",
+    "squeeze",
+    "twist",
+];
+
+/// The style a line of the menu is.
+pub fn warp_of(line: &str) -> Option<&'static str> {
+    let style = line.strip_prefix("draw.warp_")?;
+    WARPS.iter().find(|known| **known == style).copied()
+}
 
 /// The two lines above the others: the last one with its numbers, and its dialog.
 pub const AGAIN: &str = "draw.effect_again";
@@ -42,7 +74,7 @@ pub const ACTIONS: &[&str] = &[AGAIN, LAST];
 
 /// Whether a line of the menu does something.
 pub fn works(line: &str) -> bool {
-    DIALOGS.iter().any(|(id, ..)| *id == line)
+    DIALOGS.iter().any(|(id, ..)| *id == line) || warp_of(line).is_some()
 }
 
 fn of_window(window: &str) -> Option<&'static str> {
@@ -81,6 +113,9 @@ const NUMBERS: &[(&str, &str, &str)] = &[
     (effects::TRANSFORM, "scale_strokes", "scaleLines"),
     (effects::TRANSFORM, "reflect_x", "reflectX"),
     (effects::TRANSFORM, "reflect_y", "reflectY"),
+    (effects::WARP, "bend", "DeformValue"),
+    (effects::WARP, "horizontal", "DeformHoriz"),
+    (effects::WARP, "vertical", "DeformVert"),
 ];
 
 /// Choices: the names of the values 0, 1, 2.
@@ -115,11 +150,18 @@ const CHOICES: &[(&str, &str, &str, &[&str])] = &[
         "jntp",
         &["round", "bevel", "miter"],
     ),
+    (effects::WARP, "axis", "Rotate", &["horizontal", "vertical"]),
 ];
 
-/// (Down is above 0 in the dialog.)
-fn turned(key: &str) -> f64 {
-    if key == "moveV_Pts" { -1.0 } else { 1.0 }
+/// How much of what the dialog says one is.
+fn times(key: &str) -> f64 {
+    match key {
+        // (Down is above 0 there.)
+        "moveV_Pts" => -1.0,
+        // Percent.
+        "DeformValue" | "DeformHoriz" | "DeformVert" => 0.01,
+        _ => 1.0,
+    }
 }
 
 /// The parameters a dialog says.
@@ -128,7 +170,7 @@ fn params(effect: &str, values: &Map<String, Json>) -> Json {
     for (_, control, key) in NUMBERS.iter().filter(|(of, ..)| *of == effect) {
         let value = match values.get(*control) {
             Some(Json::Bool(on)) => f64::from(u8::from(*on)),
-            Some(value) => value.as_f64().unwrap_or(0.0) * turned(key),
+            Some(value) => value.as_f64().unwrap_or(0.0) * times(key),
             None => continue,
         };
         // (0 and not -0.)
@@ -140,7 +182,17 @@ fn params(effect: &str, values: &Map<String, Json>) -> Json {
             out.insert((*key).to_owned(), json!(at as f64));
         }
     }
+    if effect == effects::WARP {
+        let style = values.get("style").and_then(Json::as_str);
+        let style = WARPS.iter().position(|w| Some(*w) == style).unwrap_or(0);
+        out.insert("DeformStyle".to_owned(), json!(style as f64 + 1.0));
+    }
     Json::Object(out)
+}
+
+/// 0.29 of a hundred is 29. (And 0 is not -0.)
+fn near(v: f64) -> f64 {
+    (v * 1e9).round() / 1e9 + 0.0
 }
 
 /// The controls of a dialog as `set` has them.
@@ -155,7 +207,7 @@ fn show(set: &Set, values: &mut Values) {
     for (_, control, key) in NUMBERS.iter().filter(|(of, ..)| *of == set.name) {
         match of(key) {
             Some((effects::Kind::Flag, v)) => values.insert(control, Shown::On(v != 0.0)),
-            Some((_, v)) => values.insert(control, Shown::Number(v * turned(key) + 0.0)),
+            Some((_, v)) => values.insert(control, Shown::Number(near(v / times(key)))),
             None => None,
         };
     }
@@ -163,6 +215,13 @@ fn show(set: &Set, values: &mut Values) {
         if let Some(name) = of(key).and_then(|(_, v)| names.get(v as usize)) {
             values.insert(control, Shown::Text((*name).to_owned()));
         }
+    }
+    if let Some((_, style)) = of("DeformStyle") {
+        let style = WARPS.get((style as usize).saturating_sub(1));
+        values.insert(
+            "style",
+            Shown::Text((*style.unwrap_or(&WARPS[0])).to_owned()),
+        );
     }
 }
 
@@ -192,6 +251,9 @@ pub fn opens(cx: &PanelContext<'_>, window: &Window, values: &mut Values) {
         .filter(|last| last.name == effect)
     {
         show(last, values);
+    }
+    if let Some(style) = state.warp.take().filter(|_| effect == effects::WARP) {
+        values.insert("style", Shown::Text(style.to_owned()));
     }
 }
 
@@ -306,6 +368,7 @@ pub const ZH: &[(&str, &str)] = &[
     ("Zig Zag", "波纹效果"),
     ("Roughen", "粗糙化"),
     ("Twist", "扭转"),
+    ("Warp", "变形"),
 ];
 
 #[cfg(test)]
@@ -339,6 +402,7 @@ mod tests {
             // (Not the defaults: 1 for a switch, else a number of its own.)
             let values = (def.params.iter().enumerate()).map(|(i, p)| match p.key {
                 "jntp" | "roundness" | "absoluteness" => 1.0,
+                "DeformValue" | "DeformHoriz" | "DeformVert" => -0.29,
                 _ if p.kind == effects::Kind::Flag => 1.0,
                 _ => i as f64 + 3.0,
             });

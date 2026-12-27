@@ -121,7 +121,12 @@ impl<'s> Painter<'s> {
         } else if is(&PrimType::ART_PATH) {
             let outline = shape::outline(&view);
             let path = outline.map(|o| linear(own) * place::bez_path(&o));
-            let path = path.map(|path| effects::outlined(path, &effects));
+            let around = if effects.is_empty() {
+                0.0
+            } else {
+                around(&view)
+            };
+            let path = path.map(|path| effects::outlined(path, &effects, around));
             path.map_or(Vec::new(), |(path, count)| {
                 done = count;
                 self.looks(&view, &path, own, None)
@@ -632,6 +637,25 @@ fn stroke(
         rule,
     }));
     vec![DrawItem::Layer(cut)]
+}
+
+/// How far the widest stroke of a path goes beyond its outline.
+fn around(view: &PrimView<'_>) -> f64 {
+    let one = |item: &String| {
+        let of = |what: &str| view.value(&look::attr(item, what));
+        let kind = of("kind").and_then(Value::as_str);
+        let off = of("visible") == Some(&Value::Bool(false));
+        if !item.starts_with("stroke") || off || kind.is_none_or(|kind| kind == "none") {
+            return 0.0;
+        }
+        let wide = of("width").and_then(Value::as_f64).unwrap_or(1.0);
+        match of("align").and_then(Value::as_str) {
+            Some("inside") => 0.0,
+            Some("outside") => wide,
+            _ => wide / 2.0,
+        }
+    };
+    look::items(view).iter().map(one).fold(0.0, f64::max)
 }
 
 /// Its faces lie side by side.

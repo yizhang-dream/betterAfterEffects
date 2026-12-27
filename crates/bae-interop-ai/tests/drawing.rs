@@ -1889,7 +1889,7 @@ fn a_color_after_a_gradient_is_said_again() {
 #[test]
 fn effects_are_read_and_saved() {
     let names = [
-        "round", "pucker", "zig", "twist", "offset", "turned", "two", "off",
+        "round", "pucker", "zig", "twist", "offset", "turned", "two", "off", "bent",
     ];
     let square = |i: usize| rectangle([i as f64 * 160.0, 0.0, 100.0, 60.0], "f", names[i]);
     let art: String = (0..names.len()).map(square).collect();
@@ -1928,6 +1928,8 @@ fn effects_are_read_and_saved() {
         false,
     );
     add("off", "Adobe Round Corners", json!({"radius": 5.0}), true);
+    let bent = json!({"DeformStyle": 8.0, "DeformValue": 0.4, "Rotate": 1.0});
+    add("bent", "Adobe Deform", bent, false);
     let stroke = json!({"objects": [shown.named("turned"), shown.named("two")], "set": {
         "stroke:kind": {"type": "enum", "value": "color"},
         "stroke:width": {"type": "float", "value": 4.0},

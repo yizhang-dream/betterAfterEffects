@@ -6,6 +6,8 @@
 //! Here are those that change outlines. Lengths are points of the drawing, whatever was done to the
 //! object: Illustrator scales an effect only when it is asked to.
 
+mod warp;
+
 use crate::NewEffect;
 use bae_model::effect::param_attr;
 use bae_model::{PrimPath, PrimType, Stage, Value};
@@ -77,6 +79,8 @@ pub const ROUGHEN: &str = "Adobe Roughen";
 pub const TWIST: &str = "Adobe Twirl";
 pub const OFFSET_PATH: &str = "Adobe Offset Path";
 pub const TRANSFORM: &str = "Adobe Transform";
+pub const WARP: &str = "Adobe Deform";
+pub use warp::STYLES as WARPS;
 
 pub const ALL: &[Def] = &[
     Def {
@@ -145,6 +149,20 @@ pub const ALL: &[Def] = &[
             flag(10, "transformPatterns", true),
             flag(11, "reflectX", false),
             flag(12, "reflectY", false),
+        ],
+    },
+    Def {
+        name: WARP,
+        title: "Warp",
+        params: &[
+            // From 1 on, as [`WARPS`].
+            int(1, "DeformStyle", 1.0),
+            // -1 to 1, as the two below.
+            real(2, "DeformValue", 0.5),
+            real(3, "DeformHoriz", 0.0),
+            real(4, "DeformVert", 0.0),
+            // Its axis is vertical.
+            flag(5, "Rotate", false),
         ],
     },
 ];
@@ -262,13 +280,18 @@ pub fn sets(stage: &Stage, art: &PrimPath) -> Vec<Set> {
 
 /// The outline of a path after those of `effects` that come before any other kind; how many these
 /// are. (Then it is painted: an outline on one side of it goes by the new one, a pattern stays.)
-pub fn outlined(mut path: BezPath, effects: &[Set]) -> (BezPath, usize) {
+/// `around`: how far its strokes go beyond it.
+pub fn outlined(mut path: BezPath, effects: &[Set], around: f64) -> (BezPath, usize) {
     let count = effects.iter().take_while(|e| e.name != TRANSFORM).count();
     for effect in &effects[..count] {
         if path.is_empty() {
             break;
         }
-        path = outline(&path, effect, path.bounding_box());
+        let mut area = path.bounding_box();
+        if effect.name == WARP {
+            area = area.inflate(around, around);
+        }
+        path = outline(&path, effect, area);
     }
     (path, count)
 }
@@ -277,7 +300,8 @@ pub fn outlined(mut path: BezPath, effects: &[Set]) -> (BezPath, usize) {
 pub fn done(mut items: Vec<DrawItem>, effects: &[Set]) -> Vec<DrawItem> {
     for effect in effects {
         let scene = VectorScene { items };
-        let area = scene.bounds(false);
+        // (What is warped goes by all that is seen of it, the others by the outlines.)
+        let area = scene.bounds(effect.name == WARP);
         items = scene.items;
         let Some(area) = area else { break };
         if effect.name == TRANSFORM {
@@ -302,7 +326,11 @@ fn outline(path: &BezPath, effect: &Set, area: Rect) -> BezPath {
     match effect.name {
         ROUND_CORNERS => operators::rounded(path, effect.get("radius")),
         PUCKER_BLOAT => operators::puckered(path, effect.get("d_factor"), area.center()),
-        ZIG_ZAG => operators::zigzagged(path, size("amount"), effect.get("ridges"), smooth),
+        ZIG_ZAG => {
+            // (After Effects begins on the other side.)
+            let size = -size("amount");
+            operators::zigzagged(path, size, effect.get("ridges"), smooth)
+        }
         ROUGHEN => {
             let size = size("size");
             let detail = effect.get("detail");
@@ -322,6 +350,16 @@ fn outline(path: &BezPath, effect: &Set, area: Rect) -> BezPath {
             copy_offset: 1.0,
         }
         .apply(path),
+        WARP => {
+            let warp = warp::Warp {
+                style: effect.get("DeformStyle").max(1.0) as usize,
+                bend: effect.get("DeformValue"),
+                horizontal: effect.get("DeformHoriz"),
+                vertical: effect.get("DeformVert"),
+                turned: effect.on("Rotate"),
+            };
+            warp::warped(path, &warp, area)
+        }
         _ => path.clone(),
     }
 }
