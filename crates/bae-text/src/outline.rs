@@ -119,7 +119,7 @@ pub(crate) fn wider_than_a_contour(run: &GlyphRun, glyph: u32, width: f64) -> bo
 }
 
 /// Collects a skrifa outline into a kurbo path.
-struct KurboPen(BezPath);
+pub(crate) struct KurboPen(pub(crate) BezPath);
 
 impl skrifa::outline::OutlinePen for KurboPen {
     fn move_to(&mut self, x: f32, y: f32) {
