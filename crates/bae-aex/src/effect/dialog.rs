@@ -642,7 +642,7 @@ pub fn run(
         owner,
         layer,
         at: AexEffect::at(&params),
-        comp: fx.comp(&params, true),
+        comp: fx.comp(&params, true).to_vec(),
         context,
         values: fx.values(&params, 1.0),
         controls: fx

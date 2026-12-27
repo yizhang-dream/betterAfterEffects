@@ -747,6 +747,9 @@ pub struct EffectParams<'a> {
     /// The layers of the comp the effect's layer is in, top first; empty
     /// unless [`Effect::uses_comp_layers`].
     pub comp_layers: &'a [SceneLayer],
+    /// The table [`Self::comp_layers`] are, for who works something out of it for all the
+    /// effects that get the same one. `None`: they are of nobody else's.
+    pub comp_table: Option<&'a Arc<[SceneLayer]>>,
     /// Evaluated parameters requested through [`Effect::parameter_sample_times`].
     pub history: &'a [(Time, RenderEffect)],
     /// What is otherwise than now at each [`Self::history`] time, for an effect with a scene
@@ -882,6 +885,7 @@ impl<'a> EffectParams<'a> {
             comp_background: [0.0, 0.0, 0.0, 1.0],
             mask_paths: &[],
             comp_layers: &[],
+            comp_table: None,
             history: &[],
             history_at: &[],
             aside: false,
