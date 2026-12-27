@@ -176,7 +176,7 @@ pub struct AnimEvaluator {
 }
 
 /// Which layers of `comp` an effect needs that reads its layer `path`: that one, its matte, those
-/// its own effects read, and so on.
+/// its own effects read, and so on; of an adjustment layer all that are below it.
 fn needed_for(comp: &EvaluatedComp, path: &PrimPath) -> Vec<bool> {
     let place = |path: &PrimPath| comp.layers.iter().position(|l| l.path == *path);
     let mut needed = vec![false; comp.layers.len()];
@@ -186,6 +186,9 @@ fn needed_for(comp: &EvaluatedComp, path: &PrimPath) -> Vec<bool> {
             continue;
         }
         let layer = &comp.layers[i];
+        if layer.switches.adjustment || layer.kind == LayerKind::Adjustment {
+            next.extend(i + 1..comp.layers.len());
+        }
         next.extend(layer.track_matte_layer);
         let values = layer.effects.iter().flat_map(|e| e.params.values());
         let read = values.filter_map(bae_model::Value::as_prim_ref);
