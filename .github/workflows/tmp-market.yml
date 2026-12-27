@@ -1,0 +1,29 @@
+name: tmp market linux
+on: { push: { branches: ['tmp/market-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: '0', BAE_GPU_VALIDATION: '0' }
+jobs:
+  run:
+    if: ${{ !endsWith(github.ref, '-out') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config mesa-vulkan-drivers fonts-noto-cjk
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: market-linux, cache-all-crates: true, save-if: true }
+      - name: commands
+        run: |
+          mkdir -p /tmp/out
+          set +e
+          ( set -x; export PICTURES=/tmp/out/pics
+          cargo test --locked -p bae-ui-market --lib pictures -- --nocapture
+          PICTURES=/tmp/out/pics-en PICTURES_LANG=en cargo test --locked -p bae-ui-market --lib pictures -- --nocapture
+          ) > /tmp/out/log.txt 2>&1
+          echo "exit $?" >> /tmp/out/log.txt
+      - if: always()
+        run: |
+          cd /tmp/out && git init -q . && git config user.name ci && git config user.email ci@users.noreply.github.com
+          sed -i "s#/home/runner/work/betterAfterEffects/betterAfterEffects/##g" log.txt; tail -c 900000 log.txt > l && mv l log.txt
+          git add . && git commit -q -m out && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/market-p1-out
