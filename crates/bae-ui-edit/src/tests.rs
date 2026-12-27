@@ -198,6 +198,7 @@ impl Bench {
                 "marker.",
                 "effect.",
                 "transition.",
+                "comp.",
                 "folder.",
             ];
             if !self.refuses && own.iter().any(|of| id.starts_with(of)) {

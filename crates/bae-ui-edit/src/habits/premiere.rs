@@ -132,6 +132,8 @@ pub static PREMIERE: Habits = Habits {
         ("edit.clip_set", "Clip Settings"),
         ("edit.reveal", "Reveal in Project"),
         ("edit.nudge", "Nudge Clip Selection"),
+        ("edit.to_comp", "Replace With BAE Composition"),
+        ("edit.open_original", "Edit Original"),
         ("edit.nest", "Nest..."),
         ("edit.hold_frame", "Add Frame Hold"),
         ("edit.fit_frame", "Fit to Frame"),
@@ -145,6 +147,8 @@ pub static PREMIERE: Habits = Habits {
     // Covers: `pr:menu/sequence.selection-follows-playhead`, `pr:menu/edit.select-all-matching`
     // Covers in part: `pr:menu/markers.ripple-sequence-markers`: measured with Ripple Delete only
     // Covers in part: `pr:menu/file.new.bin-from-selection`: one step to undo where Premiere has two, on purpose
+    // Covers in part: `pr:menu/file.adobe-dynamic-link.replace-with-after-effects-composition`: how Premiere treats sounds and transitions was not measured
+    // Covers in part: `pr:menu/edit.edit-original`: comps only, no files
     // Covers in part: `pr:menu/sequence.trim-edit`: no playing around the cut, no trimming on the pictures
     // Covers in part: `pr:menu/file.new.project`, `pr:menu/file.open-project`, `pr:menu/file.close`: not tried beside Premiere yet
     // Covers in part: `pr:menu/file.close-project`, `pr:menu/file.save`, `pr:menu/file.save-as`: not tried beside Premiere yet
@@ -180,6 +184,11 @@ pub static PREMIERE: Habits = Habits {
         ("edit_clear", ("edit.clear", "")),
         ("edit_ripple_delete", ("edit.ripple_delete", "")),
         ("edit_select_all", ("edit.select_all", "")),
+        ("edit_edit_original", ("edit.open_original", "")),
+        (
+            "file_adobe_dynamic_link_replace_with_after_effects_composition",
+            ("edit.to_comp", ""),
+        ),
         ("file_new_bin", ("edit.new_bin", "")),
         (
             "file_new_bin_from_selection",
@@ -1372,6 +1381,8 @@ const ZH: &[(&str, &str)] = &[
     ("File Path", "文件路径"),
     ("Comment", "注释"),
     ("New Bin", "新建素材箱"),
+    ("Replace With BAE Composition", "替换为 BAE 合成"),
+    ("Edit Original", "编辑原始"),
     ("New Bin From Selection", "通过选择项新建素材箱"),
     ("Select All Matching", "选择所有匹配项"),
     ("Ripple Sequence Markers", "波纹序列标记"),
