@@ -1,0 +1,23 @@
+name: tmp draw
+on: { push: { branches: ['tmp/draw-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 'false' }
+jobs:
+  all:
+    runs-on: macos-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-draw-all' }
+      - id: first
+        run: |
+          cargo clippy -p bae-interop-ai --example ai_drawing -- -D warnings
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 CARGO_PROFILE_RELEASE_PANIC=unwind cargo build --release -p bae-interop-ai --example ai_drawing && mkdir -p out && cp $(find target/release -name "ai_drawing*" -type f -perm +111 | head -1) out/ai_drawing
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: { name: out, path: out, retention-days: 1, if-no-files-found: ignore }
