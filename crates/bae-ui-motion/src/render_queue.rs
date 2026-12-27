@@ -4030,8 +4030,8 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "Windows 版 BAE 暂时无法解码 H.264 4:2:2 10 位素材。可以先转成 ProRes 或 H.264 4:2:0。",
     ),
     (
-        "HEVC decoding is unsupported. Check that Windows HEVC Video Extensions are installed.",
-        "系统不支持此 HEVC 视频。请检查是否已安装 Windows「HEVC 视频扩展」。",
+        "This H.265 (HEVC) video needs a decoder that this computer does not have.",
+        "这台电脑没有 H.265（HEVC）的解码器。",
     ),
     (
         "A hardware HEVC encoder is required.",

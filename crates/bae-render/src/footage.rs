@@ -833,6 +833,8 @@ mod imp {
         gpu: Arc<MediaGpu>,
         revisions: FxHashMap<bae_model::PrimPath, i64>,
         sources: FxHashMap<SourceKey, Result<Arc<FootageSource>, String>>,
+        /// [`MediaLibrary::generation`] when `sources` were made.
+        generation: u64,
     }
 
     type Shared = (Weak<GpuContext>, Weak<MediaLibrary>, Weak<MediaGpu>);
@@ -903,12 +905,14 @@ mod imp {
     impl FootageCache {
         pub fn new(gpu: Arc<GpuContext>) -> Self {
             let (library, gpu) = shared_library(&gpu);
+            let generation = library.generation();
             Self {
                 background: false,
                 library,
                 gpu,
                 revisions: FxHashMap::default(),
                 sources: FxHashMap::default(),
+                generation,
             }
         }
 
@@ -941,6 +945,19 @@ mod imp {
         pub fn refresh_preview(&mut self) {
             self.background = true;
             self.sources.clear();
+        }
+
+        /// Whether the library has forgotten files since this was asked last: they changed, or
+        /// can be read now. What is known of them here is, too, then. (A viewer is told of
+        /// it: [`Self::refresh_preview`].)
+        pub fn outdated(&mut self) -> bool {
+            let generation = self.library.generation();
+            let outdated = std::mem::replace(&mut self.generation, generation) != generation;
+            if self.background || !outdated {
+                return false;
+            }
+            self.sources.clear();
+            true
         }
 
         /// The library footage is decoded through.
