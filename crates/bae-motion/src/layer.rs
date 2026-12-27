@@ -346,9 +346,13 @@ impl Command for CreateLayer {
             set(tx, &path, "solo", Value::Bool(true))?;
         }
         set(tx, &path, "name", Value::String(name.clone()))?;
-        let label = p
-            .defaults
-            .label
+        // A layer has its item's color (AE 26.2.1), where the item was given one.
+        let items = || {
+            let label = tx.stage().prim(p.source.as_ref()?)?.value("label").cloned();
+            label?.as_f64().map(|l| l as i64)
+        };
+        let label = items()
+            .or(p.defaults.label)
             .filter(|l| (0..=16).contains(l))
             .unwrap_or(default_label(kind));
         set(tx, &path, "label", Value::Int(label))?;
@@ -399,6 +403,7 @@ impl Command for CreateLayer {
                 }
                 let folder = (p.solids_folder_name.as_deref(), p.solids_folder_label);
                 let asset = add_solid(tx, folder, &name, [sw, sh], color, par)?;
+                set(tx, &asset, "label", Value::Int(label))?;
                 set(tx, &path, "source", Value::PrimRef(asset))?;
                 anchor = [f64::from(sw) / 2.0, f64::from(sh) / 2.0];
                 if kind == LayerKind::Adjustment {
@@ -486,6 +491,7 @@ impl Command for CreateLayer {
                     p.color.unwrap_or([1.0; 4]),
                     info.pixel_aspect,
                 )?;
+                set(tx, &asset, "label", Value::Int(label))?;
                 set(tx, &path, "source", Value::PrimRef(asset))?;
             }
             LayerKind::Text => {
