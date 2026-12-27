@@ -263,8 +263,9 @@ fn wide_characters_are_kerned_as_after_effects_does() {
 }
 
 /// Optical kerning (`tests/ae/optical.json`, written by `tests/ae/optical.jsx` in AE 26.2.1):
-/// what AE makes of the outlines, to within a hundredth of the size for nearly every pair, and
-/// for a whole number.
+/// what AE makes of the outlines, to within two hundredths of the size for all but one pair in a
+/// hundred. A comma is up to two hundredths nearer than in AE on each side, so a number with one
+/// may be four hundredths off.
 #[test]
 fn optical_kerning_is_near_after_effects() {
     let mut fonts = FontSystem::new();
@@ -299,18 +300,18 @@ fn optical_kerning_is_near_after_effects() {
     let mean = off.iter().map(|(off, _)| off).sum::<f64>() / off.len() as f64;
     let worst = &far[..far.len().min(12)];
     assert!(
-        mean < 5.,
+        mean < 4.,
         "{mean:.1} on average, {} far: {worst:?}",
         far.len()
     );
-    assert!(far.len() < off.len() / 25, "{} far: {worst:?}", far.len());
+    assert!(far.len() <= off.len() / 100, "{} far: {worst:?}", far.len());
     for number in ["114,637", "1234567890", "HELLO", "Notations"] {
         let chars: Vec<char> = number.chars().filter(|c| letters.contains(c)).collect();
         let text: String = chars.iter().collect();
         let theirs: f64 = chars.windows(2).map(|p| of(p[0], p[1])).sum();
         let ours = kerned(&text);
         assert!(
-            (ours - theirs).abs() < 30.,
+            (ours - theirs).abs() < 40.,
             "{text}: {ours:.0}, AE {theirs}"
         );
     }

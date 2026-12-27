@@ -8,8 +8,8 @@
 //!   into a C. Without a common row it is the least of all rows, a step up counting a fifth.
 //! * 0.55 of it goes, and 0.45 of the gap the font has between two O comes in its place (two o
 //!   for a small letter of the Latin alphabet; of each character's own font).
-//! * Straight sides are set farther apart than round ones: by what the gap of most rows (60 %)
-//!   is more than the least between two o, and is not here.
+//! * Straight sides are set farther apart than round ones: by what the gap of most rows (55 %)
+//!   is more than the least between those two letters, and is not here.
 //!
 //! The strings of the test end up about a pixel from AE's at a size of 80, where the widths of
 //! the characters alone leave them 10 to 45 pixels wide.
@@ -142,7 +142,7 @@ impl Sides {
             *gap = (self.near[1][y] + next.near[0][y]).max(least);
         }
         gaps.sort_unstable_by(f32::total_cmp);
-        let at = (gaps.len() - 1) as f64 * 0.6;
+        let at = (gaps.len() - 1) as f64 * 0.55;
         let (i, part) = (at as usize, at.fract());
         let above = f64::from(gaps[(i + 1).min(gaps.len() - 1)]);
         let most = f64::from(gaps[i]) * (1. - part) + above * part;
@@ -151,13 +151,12 @@ impl Sides {
     }
 }
 
-/// The gap between two O, that between two o, and how much more the last is in most rows. And
-/// how high an x is.
+/// The gap between two O and that between two o, each with how much more it is in most rows.
+/// And how high an x is.
 #[derive(Clone, Copy)]
 struct Letters {
-    large: f64,
-    small: f64,
-    round: f64,
+    large: [f64; 2],
+    small: [f64; 2],
     height: f64,
 }
 
@@ -219,11 +218,11 @@ impl Optical {
     fn measure(&mut self, [a, b]: [&Letter<'_>; 2], faces: [u64; 2], times: f64) -> Option<f64> {
         let letters = [(a, faces[0], 1.), (b, faces[1], times)].map(|(l, face, times)| {
             let of = *(self.letters.entry(face)).or_insert_with(|| letters(l.font, l.coords));
-            let gap = if l.is_small() { of.small } else { of.large };
+            let font = if l.is_small() { of.small } else { of.large };
             let sides = self.sides.entry((face, l.glyph, times.to_bits()));
             let glyph = GlyphId::new(l.glyph);
             sides.or_insert_with(|| sides_of(l.font, l.coords, glyph, times, of.height));
-            [gap * times, of.round * times]
+            font.map(|x| x * times)
         });
         let known = |face, l: &Letter<'_>, times: f64| {
             let sides = self.sides.get(&(face, l.glyph, times.to_bits()))?;
@@ -285,11 +284,12 @@ fn letters(font: &FontData, coords: &[NormalizedCoord]) -> Letters {
         Some(sides.gap(&sides))
     };
     let (large, small) = (between('O'), between('o'));
-    let small = small.or(large);
+    let of = |letter: Option<(f64, Option<f64>)>| {
+        letter.map_or([NO_LETTER, 0.], |(gap, more)| [gap, more.unwrap_or(0.)])
+    };
     Letters {
-        large: large.map_or(NO_LETTER, |of| of.0),
-        small: small.map_or(NO_LETTER, |of| of.0),
-        round: small.and_then(|of| of.1).unwrap_or(0.),
+        large: of(large),
+        small: of(small.or(large)),
         height,
     }
 }
