@@ -101,10 +101,14 @@ class Walk:
 
     def menu(self, name, line):
         """Clicks a line of a menu; `False`: it is not there."""
-        at = self.middle(name)
-        if not at:
+        # (Some have a letter for Alt after the name.)
+        word = self.word(name)
+        bar = [n for n in self.seen() if re.fullmatch(re.escape(word) + r"(\(\w\))?", n[0]) and n[4] < 60]
+        if not bar:
+            print("menu bar:", [n[0] for n in self.seen() if n[4] < 60])
             return False
-        self.hand.click(at)
+        _, left, top, right, bottom = bar[0]
+        self.hand.click(((left + right) / 2, (top + bottom) / 2))
         time.sleep(1.5)
         # (With its key after the name.)
         found = [n for n in self.lines() if n[0].split("\t")[0] == self.word(line)]
@@ -175,14 +179,9 @@ def layers(w):
     hand.click(((r[0] + r[2]) / 2, (r[1] + r[3]) / 2))
     w.settle()
     w.step("whole_layer", bool(marks), "the square of the layer selects all of it")
-    for menu in ("Edit", "Effect"):
-        at = w.middle(menu)
-        if at:
-            hand.click(at)
-            w.settle()
-            w.step("menu_" + menu.lower(), w.lines(), f"the {menu} menu")
-            press("Esc")
-            press("Esc")
+    for name in ("Edit", "Effect"):
+        # (A line that is not there: the menu is opened and closed again.)
+        w.menu(name, "-")
     hand.click(w.middle("Properties") or w.canvas(0.95, 0.95))
     w.settle()
 
@@ -264,7 +263,8 @@ def tools(w):
     press("Ctrl+R")
     w.settle()
     guides = len(re.findall(r"\bguide: true", w.tree("/drawings")))
-    hand.drag((w.canvas(0.5, 0)[0], w.canvas(0.5, 0)[1] + 6), w.canvas(0.5, 0.58))
+    # (The ruler is above the canvas.)
+    hand.drag((w.canvas(0.5, 0)[0], w.canvas(0.5, 0)[1] - 6), w.canvas(0.5, 0.58))
     w.settle()
     now = len(re.findall(r"\bguide: true", w.tree("/drawings")))
     w.step("guide", now == guides + 1, f"Ctrl+R and a drag out of the ruler: {now - guides} guide more")
