@@ -1,0 +1,30 @@
+name: tmp bpr walk
+on: { push: { branches: ['tmp/bpr-walk'] } }
+permissions: { contents: read, actions: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  walk:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: bpr-exe, path: program, run-id: 52126653008, github-token: "${{ github.token }}" }
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          pip install pillow comtypes --quiet
+          choco install ffmpeg -y --no-progress | Select-Object -Last 2
+          $env:PYTHONUTF8 = '1'
+          python -u tools/windows/walk_bpr.py program/bpr.exe out --newer 2>&1 | Tee-Object out.txt
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: walk
+          path: |
+            out.txt
+            out/**/*.txt
+            out/**/*.png
+            out/**/*.log
+          retention-days: 3
