@@ -238,6 +238,19 @@ impl DrawState {
         self.closed.push(drawing);
     }
 
+    /// Whether one was closed that is still in the project.
+    pub fn can_reopen(&self, stage: &Stage) -> bool {
+        self.closed.iter().any(|d| stage.has_prim(d))
+    }
+
+    /// The one that was closed last has a tab again.
+    pub fn reopen(&mut self, stage: &Stage) {
+        self.closed.retain(|d| stage.has_prim(d));
+        if let Some(last) = self.closed.last().cloned() {
+            self.show(last);
+        }
+    }
+
     /// The layer new artwork goes into: the one chosen, else the topmost.
     pub fn layer(&mut self, stage: &Stage) -> Option<PrimPath> {
         let drawing = self.drawing(stage)?;

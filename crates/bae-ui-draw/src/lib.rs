@@ -192,7 +192,13 @@ impl ActionHandler for Views {
         let all = views
             .chain(objects)
             .chain(clip::ACTIONS.iter().copied())
-            .chain([open::OPEN, save::SAVE, tools::CHOOSE, paint::PAINT]);
+            .chain([
+                canvas::REOPEN,
+                open::OPEN,
+                save::SAVE,
+                tools::CHOOSE,
+                paint::PAINT,
+            ]);
         all.map(str::to_owned).collect()
     }
 
@@ -203,6 +209,8 @@ impl ActionHandler for Views {
     fn handle(&self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         if action.id == open::OPEN {
             open::ask(cx.resources);
+        } else if action.id == canvas::REOPEN {
+            state::of(cx.resources).lock().reopen(cx.stage);
         } else if action.id == save::SAVE {
             let drawing = state::of(cx.resources).lock().drawing(cx.stage);
             let saving = cx.resources.get::<save::Saving>().cloned();
@@ -287,6 +295,16 @@ const ZH: &[(&str, &str)] = &[
     ("Edit Outline", "编辑路径"),
     ("Cut Path", "剪切路径"),
     ("Clear Guides", "清除参考线"),
+    ("Open...", "打开..."),
+    ("Reopen Closed Document", "重新打开关闭的文档"),
+    (
+        "The document stays in the project: File > Reopen Closed Document.",
+        "文档还在工程里：文件 > 重新打开关闭的文档。",
+    ),
+    (
+        "{file} cannot be opened or placed yet.",
+        "{file} 还不能打开，也不能置入。",
+    ),
     ("Shape Builder", "形状生成器"),
     ("Edit Text", "编辑文字"),
     ("Text Style", "文字样式"),

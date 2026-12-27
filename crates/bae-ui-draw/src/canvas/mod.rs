@@ -48,6 +48,9 @@ use shapes::Shapes;
 use tiles::{Tiles, View};
 use turn::Turns;
 
+/// File ▸ Reopen Closed Document.
+pub const REOPEN: &str = "draw.reopen";
+
 /// Of the panel's own actions.
 pub mod ids {
     pub const ZOOM_IN: &str = "draw.zoom_in";
@@ -430,10 +433,23 @@ impl Canvas {
         let area = ui.available_rect_before_wrap();
         ui.painter().rect_filled(area, 0.0, color::PANEL);
         let size = vec2(180.0, 28.0);
-        let button = Rect::from_center_size(area.center(), size);
+        let mut button = Rect::from_center_size(area.center(), size);
         let new = egui::Button::new(tr("New Document"));
         if ui.put(button, new).clicked() {
             cx.invoke_with("drawing.create", crate::names::new_drawing(cx.stage));
+        }
+        let mut state = self.state.lock();
+        for (id, says, can) in [
+            (crate::open::OPEN, "Open...", true),
+            (REOPEN, "Reopen Closed Document", state.can_reopen(cx.stage)),
+        ] {
+            button = button.translate(vec2(0.0, size.y + 8.0));
+            if can && ui.put(button, egui::Button::new(tr(says))).clicked() {
+                match id {
+                    REOPEN => state.reopen(cx.stage),
+                    id => cx.invoke(id),
+                }
+            }
         }
     }
 }
@@ -514,7 +530,7 @@ impl Panel for Canvas {
         &mut self,
         key: &str,
         action: DocumentTabAction,
-        _cx: &mut PanelContext<'_>,
+        cx: &mut PanelContext<'_>,
     ) {
         let Ok(drawing) = PrimPath::new(key) else {
             return;
@@ -522,11 +538,17 @@ impl Panel for Canvas {
         let mut state = self.state.lock();
         match action {
             DocumentTabAction::Select => state.show(drawing),
-            DocumentTabAction::Close => state.close(drawing),
+            DocumentTabAction::Close => {
+                state.close(drawing);
+                // (Nothing is asked, for nothing is lost.)
+                let text = tr("The document stays in the project: File > Reopen Closed Document.");
+                cx.invoke_with(bae_ui::action::ids::NOTICE, json!({ "text": text }));
+            }
         }
     }
 
     fn ui(&mut self, ui: &mut Ui, cx: &mut PanelContext<'_>) {
+        crate::open::dropped(ui, cx.resources);
         let drawing = self.state.lock().drawing(cx.stage);
         let Some(drawing) = drawing else {
             return self.empty(ui, cx);

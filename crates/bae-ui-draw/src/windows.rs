@@ -323,6 +323,9 @@ pub fn register(app: &mut AppBuilder) {
             item.action = format!("{id}.not_yet");
             return item;
         }
+        if id == crate::canvas::REOPEN {
+            return item.and_when(|cx| state::of(cx.resources).lock().can_reopen(cx.stage));
+        }
         let needs = crate::objects::ITEMS.iter().any(|i| i.id == id && i.needs);
         let copies = [crate::clip::CUT, crate::clip::COPY].contains(&item.action.as_str());
         let pastes = crate::clip::ACTIONS.contains(&item.action.as_str());
