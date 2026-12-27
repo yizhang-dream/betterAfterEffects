@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
 
+use bae_model::ColdSort;
 use serde::{Deserialize, Serialize};
 
 /// What a runner asks while its plug-in waits for it.
@@ -156,7 +157,7 @@ impl General {
             std::cmp::Reverse(both.take_while(|(a, b)| a == b).count())
         };
         let mut files: Vec<&File> = self.files.iter().collect();
-        files.sort_by_key(near);
+        files.cold_sort_by_cached_key(near);
         // (No lock is held while a file is read: others ask meanwhile.)
         let offers = |file: &&File| {
             if !suite.to_ascii_lowercase().contains("suite") {
@@ -192,7 +193,7 @@ impl General {
 fn names_in(plugin: &Path) -> Vec<String> {
     let code = crate::binary::library(plugin).and_then(|library| std::fs::read(library).ok());
     let mut names = suite_texts(&code.unwrap_or_default());
-    names.sort_unstable();
+    names.cold_sort();
     names.dedup();
     names
 }

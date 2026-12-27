@@ -9,7 +9,7 @@
 //! (Catmull–Rom tangents scaled by the corner roundness). Coordinates are image
 //! pixels, y down, `(0, 0)` the top-left corner of the first pixel.
 
-use bae_model::BezierPath;
+use bae_model::{BezierPath, ColdSort};
 use rustc_hash::FxHashMap;
 
 /// The channel Auto-trace follows.
@@ -87,7 +87,7 @@ pub fn trace(pixels: &[u8], width: u32, height: u32, o: &TraceOptions) -> Vec<Be
         .map(|l| (area(&l), l))
         .filter(|(a, _)| a.abs() >= o.min_area.max(0.0) && a.abs() > 0.0)
         .collect();
-    loops.sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
+    loops.cold_sort_by(|a, b| b.0.abs().total_cmp(&a.0.abs()));
     loops
         .into_iter()
         .filter_map(|(_, l)| {

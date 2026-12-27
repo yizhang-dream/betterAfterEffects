@@ -113,11 +113,10 @@ impl Preferences {
         if !self.can_save_expression_theme(name) {
             return false;
         }
-        let colors: Map<_, _> = COLORS
-            .into_iter()
-            .chain([ALPHA])
-            .map(|key| (key.to_owned(), self.values[key].clone()))
-            .collect();
+        let mut colors = Map::new();
+        for key in COLORS.into_iter().chain([ALPHA]) {
+            colors.insert(key.to_owned(), self.values[key].clone());
+        }
         let saved = self
             .extra
             .entry(SAVED)

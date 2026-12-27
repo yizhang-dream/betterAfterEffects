@@ -65,7 +65,7 @@ mod target_tests;
 use std::sync::{Arc, OnceLock};
 
 use bae_gpu::{GpuContext, wgpu};
-use bae_model::{EffectDef, EffectRegistry, Value};
+use bae_model::{ColdSort, EffectDef, EffectRegistry, Value};
 use bae_plugin::declarative::DeclarativeEffect;
 use bae_plugin::manifest::{ParamType, ShaderStyle};
 use bae_render::{Effect, EffectLibrary, EffectParams, GpuImage, IRect, RenderError};
@@ -389,7 +389,7 @@ fn registry() -> &'static Registry {
         categories::transition::register(&mut r);
         categories::utility::register(&mut r);
         obsolete::register(&mut r);
-        r.effects.sort_by(|a, b| {
+        r.effects.cold_sort_by(|a, b| {
             (a.info.category.as_str(), a.info.name.as_str())
                 .cmp(&(b.info.category.as_str(), b.info.name.as_str()))
         });
@@ -615,7 +615,7 @@ fn choices_zh(
                     .iter()
                     .filter_map(|(k, v)| Some((k.parse().ok()?, v.as_str()?.to_owned())))
                     .collect();
-                items.sort_by_key(|(i, _)| *i);
+                items.cold_sort_by_key(|(i, _)| *i);
                 Some((p.id, items.into_iter().map(|(_, s)| s).collect()))
             }
             _ => None,

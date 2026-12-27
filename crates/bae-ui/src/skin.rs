@@ -19,6 +19,7 @@
 //! the same format: Preferences keeps them, and Import / Export reads and
 //! writes one file.
 
+use bae_model::ColdCollect;
 use bae_model::ColdSort as _;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -303,12 +304,12 @@ impl Skin {
             colors: Palette::NAMES
                 .iter()
                 .filter_map(|n| Some(((*n).to_owned(), hex(self.colors.get(n)?))))
-                .collect(),
+                .cold_map(),
             labels: LABEL_KEYS
                 .iter()
                 .zip(self.labels)
                 .map(|(k, c)| ((*k).to_owned(), hex(c)))
-                .collect(),
+                .cold_map(),
         }
     }
 

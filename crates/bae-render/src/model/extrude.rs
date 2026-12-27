@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use bae_model::ColdSort;
 use bae_model::cache_memory::{self, Kept};
 
 use super::{Material, Model, Part};
@@ -213,7 +214,7 @@ fn dedup(c: &[P]) -> Vec<P> {
 pub fn bridge(outer: &[P], holes: &[Vec<P>]) -> Vec<P> {
     let mut poly = outer.to_vec();
     let mut holes: Vec<&Vec<P>> = holes.iter().collect();
-    holes.sort_by(|a, b| {
+    holes.cold_sort_by(|a, b| {
         let max = |h: &Vec<P>| h.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
         max(b).total_cmp(&max(a))
     });

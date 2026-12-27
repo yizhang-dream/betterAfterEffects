@@ -1,7 +1,7 @@
 //! Inputs to the layer-space render in `start`. Compare composed attributes
 //! (including their keyframes and expressions), not the edit history.
 use bae_anim::schema::{comp, effect, layer};
-use bae_model::{AttrSpec, PrimPath, PrimType, PrimView, Stage, Value};
+use bae_model::{AttrSpec, ColdCollect, PrimPath, PrimType, PrimView, Stage, Value};
 use bae_motion::query;
 use std::collections::{BTreeMap, HashSet};
 
@@ -22,7 +22,7 @@ impl Input {
                 .into_iter()
                 .filter(|name| include(name))
                 .filter_map(|name| Some((name.to_owned(), prim.attr(name)?.clone())))
-                .collect(),
+                .cold_map(),
         }
     }
 }

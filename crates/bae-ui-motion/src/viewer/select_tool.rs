@@ -16,7 +16,7 @@
 
 use bae_anim::glam::{DMat4, DVec2, DVec3};
 use bae_anim::{EvaluatedComp, EvaluatedLayer};
-use bae_model::{BezierPath, PrimPath};
+use bae_model::{BezierPath, ColdSort, PrimPath};
 use bae_motion::query::{self, CompInfo};
 use bae_ui::PanelContext;
 use bae_ui::theme;
@@ -1550,7 +1550,7 @@ pub(super) fn frame(
         }
         // Keep the comp's stacking order.
         let order = query::comp_layers(stage, &info.path);
-        sel.sort_by_key(|l| order.iter().position(|x| x == l));
+        sel.cold_sort_by_cached_key(|l| order.iter().position(|x| x == l));
         m.hits = sel;
         transform::paint_marquee(painter, r);
     }

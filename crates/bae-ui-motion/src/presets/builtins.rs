@@ -1,6 +1,6 @@
 //! Original BAE animation presets, organized using the AE preset folders.
 
-use bae_model::{Keyframe, Time, Value, effect::param_attr};
+use bae_model::{ColdCollect, Keyframe, Time, Value, effect::param_attr};
 use bae_motion::effect::PresetEffect;
 
 pub(crate) struct Recipe {
@@ -20,7 +20,7 @@ impl Recipe {
                 .values
                 .iter()
                 .map(|&(id, value)| (param_attr(id), Value::Float(value)))
-                .collect(),
+                .cold_map(),
             ..Default::default()
         };
         if let Some((id, start, end, duration)) = self.ramp {

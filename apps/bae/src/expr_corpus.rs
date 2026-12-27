@@ -6,6 +6,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
+use bae_model::ColdSort;
+
 pub(crate) fn run(root: &Path) -> std::process::ExitCode {
     let mut files = Vec::new();
     collect(root, &mut files);
@@ -57,7 +59,7 @@ pub(crate) fn run(root: &Path) -> std::process::ExitCode {
 
 fn table(counts: BTreeMap<String, (usize, usize)>) {
     let mut rows: Vec<_> = counts.into_iter().collect();
-    rows.sort_by_key(|(_, (_, occurrences))| std::cmp::Reverse(*occurrences));
+    rows.cold_sort_by_key(|(_, (_, occurrences))| std::cmp::Reverse(*occurrences));
     for (name, (distinct, occurrences)) in rows {
         println!("  {occurrences:6} occurrences {distinct:5} distinct  {name}");
     }

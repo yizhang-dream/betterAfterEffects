@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use bae_model::ColdSort;
 use fontique::{Collection, CollectionOptions, FamilyInfo, SourceCache, SourceKind};
 use rustc_hash::{FxHashMap, FxHashSet};
 use skrifa::{MetadataProvider, string::StringId};
@@ -69,7 +70,7 @@ fn fonts_in(folder: &Path, deeper: u32, out: &mut Vec<PathBuf>) {
         return;
     };
     let mut paths: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
-    paths.sort();
+    paths.cold_sort();
     for path in paths {
         let kind = path.extension().map(std::ffi::OsStr::to_ascii_lowercase);
         let font = kind.is_some_and(|k| ["ttf", "otf", "ttc", "otc"].iter().any(|f| k == *f));
@@ -149,7 +150,7 @@ fn read_all(paths: &[PathBuf]) -> Vec<File> {
         let done = threads.into_iter().filter_map(|t| t.join().ok());
         done.flatten().collect()
     });
-    files.sort_by_key(|(i, _)| *i);
+    files.cold_sort_by_key(|(i, _)| *i);
     files.into_iter().map(|(_, f)| f).collect()
 }
 

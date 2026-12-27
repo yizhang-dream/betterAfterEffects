@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use bae_model::{EffectDef, Keyframe, ParamKind, Time, Value};
+use bae_model::{ColdCollect, EffectDef, Keyframe, ParamKind, Time, Value};
 use serde::Deserialize;
 
 use crate::effect::{PresetEffect, PresetLayerContent, PresetProperty, PresetStyle};
@@ -227,7 +227,7 @@ fn earlier(tree: &mut bae_model::PrimTree, by: Time) {
         a.keyframes = std::mem::take(&mut a.keyframes)
             .into_iter()
             .map(|(t, k)| (Time(t.0 - by.0), k))
-            .collect();
+            .cold_map();
     }
     tree.children.iter_mut().for_each(|c| earlier(c, by));
 }

@@ -16,6 +16,7 @@ use crate::gpu::MediaGpu;
 use crate::meta::{MediaInfo, MediaKind, SequenceInfo};
 use crate::source::{MediaError, MediaFormat, MediaSource, check_index};
 use crate::time::{DEFAULT_SEQUENCE_RATE, FrameRate, Time, is_valid_rate};
+use bae_model::ColdSort;
 
 /// The timeline's actual render order, shared by all sequences in one
 /// presentation. Each layer maps comp offsets to its own source clock.
@@ -401,7 +402,7 @@ pub fn scan_directory(dir: &Path, extensions: &[&str]) -> Result<Vec<ScannedItem
     }
     let mut items: Vec<ScannedItem> = singles.into_iter().map(ScannedItem::File).collect();
     for (key, mut members) in groups {
-        members.sort_unstable_by_key(|(number, _)| *number);
+        members.cold_sort_by_key(|(number, _)| *number);
         if members.len() == 1 {
             let (number, suffix) = &members[0];
             let seq = ImageSequence {
@@ -427,7 +428,7 @@ pub fn scan_directory(dir: &Path, extensions: &[&str]) -> Result<Vec<ScannedItem
             range: None,
         }));
     }
-    items.sort_by_key(item_sort_key);
+    items.cold_sort_by_cached_key(item_sort_key);
     Ok(items)
 }
 

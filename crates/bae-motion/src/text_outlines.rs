@@ -26,8 +26,8 @@
 use std::collections::BTreeMap;
 
 use bae_model::{
-    AttrSpec, Command, CommandError, LayerKind, Place, PrimPath, PrimSpec, PrimTree, PrimType,
-    Specifier, Stage, Time, Transaction, Value,
+    AttrSpec, ColdCollect, Command, CommandError, LayerKind, Place, PrimPath, PrimSpec, PrimTree,
+    PrimType, Specifier, Stage, Time, Transaction, Value,
 };
 use bae_text::{CharOutline, FontSystem};
 use bae_vector::kurbo::{Affine, BezPath};
@@ -150,7 +150,7 @@ fn prim(name: &str, ty: PrimType, attrs: Vec<(&str, Value)>, children: Vec<PrimT
             attrs: attrs
                 .into_iter()
                 .map(|(k, v)| (k.to_owned(), AttrSpec::with_value(v)))
-                .collect::<BTreeMap<_, _>>()
+                .cold_map()
                 .into(),
             references: Vec::new(),
         },

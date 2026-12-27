@@ -22,8 +22,8 @@ use bae_model::loro::{
     LoroValue, TreeID, ValueOrContainer, VersionVector,
 };
 use bae_model::{
-    AE_ID, AttrName, AttrSpec, AuthorId, Edit, ModelError, Op, PrimPath, PrimSpec, PrimTree,
-    PrimType, Reference, Specifier, Stage, StageEvent, Sublayer, SublayerId, Transaction,
+    AE_ID, AttrName, AttrSpec, AuthorId, ColdCollect, Edit, ModelError, Op, PrimPath, PrimSpec,
+    PrimTree, PrimType, Reference, Specifier, Stage, StageEvent, Sublayer, SublayerId, Transaction,
 };
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -95,7 +95,7 @@ impl ProjectVersion {
             sublayers: stage
                 .sublayers()
                 .map(|s| (s.id().clone(), s.version()))
-                .collect(),
+                .cold_map(),
         }
     }
 
@@ -113,10 +113,10 @@ impl ProjectVersion {
                 let peers = vv
                     .iter()
                     .map(|(peer, counter)| (peer.to_string(), *counter))
-                    .collect();
+                    .cold_map();
                 (id.to_string(), peers)
             })
-            .collect()
+            .cold_map()
     }
 
     /// Whether every op of `other` is in this version too (sublayers `other`
@@ -386,7 +386,7 @@ impl History {
                 }
                 _ => None,
             })
-            .collect()
+            .cold_map()
     }
 
     /// The name `author` goes by ([`names`](Self::names)).
@@ -432,7 +432,7 @@ impl History {
                 };
                 Some((SublayerId::new(id).ok()?, Placement::parse(json)?))
             })
-            .collect()
+            .cold_map()
     }
 
     /// Record where `id`, a sublayer made here, is in our stack: right under

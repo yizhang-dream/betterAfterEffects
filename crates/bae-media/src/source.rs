@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use bae_gpu::GpuError;
+use bae_model::ColdSort;
 
 use crate::compact::Compact;
 use crate::frame::{CpuFrame, FrameRequest, GpuFrame};
@@ -360,7 +361,7 @@ impl MediaFormats {
     pub fn from_formats(formats: impl IntoIterator<Item = Arc<dyn MediaFormat>>) -> Self {
         let mut formats: Vec<_> = formats.into_iter().collect();
         // Stable: equal priorities keep registration order.
-        formats.sort_by_key(|format| std::cmp::Reverse(format.priority()));
+        formats.cold_sort_by_key(|format| std::cmp::Reverse(format.priority()));
         MediaFormats { formats }
     }
 

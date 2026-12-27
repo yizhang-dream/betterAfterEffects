@@ -16,8 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use bae_model::asset::{Place, attrs, is_absolute, join_relative, shown, to_slash};
 use bae_model::{
-    AssetFile, AuthorId, BaezAsset, PathMapping, PrimPath, Project, ProjectContents, ProjectError,
-    Stage, WriteJob,
+    AssetFile, AuthorId, BaezAsset, ColdCollect, PathMapping, PrimPath, Project, ProjectContents,
+    ProjectError, Stage, WriteJob,
 };
 
 use crate::collect::{AssetEntry, AssetKind, CollectOptions, Inventory, collect};
@@ -58,7 +58,7 @@ pub fn carried(stage: &Stage) -> Carried {
     references(stage)
         .filter(|(_, file)| file.is_embedded())
         .filter_map(|(_, file)| Some((file.relative.clone()?, file)))
-        .collect()
+        .cold_map()
 }
 
 /// The footage `stage` shows that is not in the project's file, by where it

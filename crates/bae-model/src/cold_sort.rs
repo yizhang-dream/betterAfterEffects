@@ -1,6 +1,7 @@
 //! Sorting that is not done per frame.
 
 use std::cmp::Ordering;
+use std::collections::BTreeMap;
 
 /// The stable sorts of a slice for lists of files, menus, reports and the like. The standard
 /// ones are compiled anew for each type and each closure, five kilobytes a time; these put
@@ -43,6 +44,22 @@ impl<T> ColdSort for [T] {
     }
 }
 
+/// A sorted map of what is not made per frame. `collect` sorts the whole list first, by a sort
+/// compiled for that one place; this puts in one after the other. Of two with one key the last
+/// stays, as there.
+pub trait ColdCollect<K, V>: Iterator<Item = (K, V)> + Sized {
+    fn cold_map(self) -> BTreeMap<K, V>
+    where
+        K: Ord,
+    {
+        let mut map = BTreeMap::new();
+        map.extend(self);
+        map
+    }
+}
+
+impl<K, V, I: Iterator<Item = (K, V)>> ColdCollect<K, V> for I {}
+
 /// `0..len` by `compare`, equal ones as they were.
 fn sorted(len: usize, compare: &mut dyn FnMut(usize, usize) -> Ordering) -> Vec<usize> {
     let mut order: Vec<usize> = (0..len).collect();
@@ -69,6 +86,14 @@ fn arrange<T>(items: &mut [T], mut order: Vec<usize>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_map_is_what_collect_makes() {
+        let pairs = [(3, 'a'), (1, 'b'), (3, 'c'), (2, 'd')];
+        let map: BTreeMap<_, _> = pairs.into_iter().collect();
+        assert_eq!(pairs.into_iter().cold_map(), map);
+        assert_eq!(map[&3], 'c');
+    }
 
     #[test]
     fn it_sorts_as_the_standard_ones_do() {

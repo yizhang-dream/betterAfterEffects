@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use bae_model::ColdSort;
 use bae_model::cache_memory::{self, Kept, Searched};
 use fontique::{Blob, Collection, CollectionOptions, FontStyle, SourceCache, SourceKind};
 use parley::{FontContext, LayoutContext};
@@ -798,7 +799,7 @@ impl FontSystem {
             .into_iter()
             .filter_map(|id| collection.family_name(id).map(str::to_owned))
             .collect();
-        names.sort_by_key(|n| n.to_lowercase());
+        names.cold_sort_by_cached_key(|n| n.to_lowercase());
         names.dedup();
         names
     }

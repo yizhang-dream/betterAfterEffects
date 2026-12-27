@@ -16,10 +16,10 @@ use super::ae_params::{AE_PARAMS, KINDS};
 use super::definitions::{Definition, Definitions};
 use super::streams::mask_id;
 use super::*;
-use bae_model::EffectDef;
 use bae_model::effect::{
     EffectParamDef, OWN_LAYER, ParamKind, PointDefaultSpace, ae_name, layer_stage_id, param_id,
 };
+use bae_model::{ColdCollect, EffectDef};
 use std::borrow::Cow;
 
 // `PF_Param_*`.
@@ -311,7 +311,7 @@ pub(super) fn plan<'a>(
         .iter()
         .filter_map(|(k, a)| Some((param_id(k)?, a)))
         .filter(|(id, _)| !arbitrary_map::is_own(mn, *id))
-        .collect();
+        .cold_map();
     let mut out = Vec::new();
     if mn == puppet::EFFECT {
         // The rest is in its group (`super::puppet`).

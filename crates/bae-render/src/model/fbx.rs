@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bae_model::ColdSort;
 use glam::{Mat4, Quat, Vec3};
 use rustc_hash::FxHashMap;
 
@@ -121,7 +122,7 @@ fn finite(v: [f32; 3]) -> [f32; 3] {
 fn motion(scene: &ufbx::Scene, plain: usize) -> Result<Motion, String> {
     // Parents first.
     let mut order: Vec<&ufbx::Node> = (&scene.nodes).into_iter().collect();
-    order.sort_by_key(|n| n.node_depth);
+    order.cold_sort_by_key(|n| n.node_depth);
     let mut place = vec![0; order.len()];
     for (k, n) in order.iter().enumerate() {
         place[n.element.typed_id as usize] = k;
@@ -477,7 +478,7 @@ fn second_uvs(scene: &ufbx::Scene) -> Vec<String> {
         .filter_map(|m| m.uv_sets.get(1))
         .map(|s| s.name.to_string())
         .collect();
-    names.sort();
+    names.cold_sort();
     names.dedup();
     names
 }

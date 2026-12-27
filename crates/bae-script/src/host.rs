@@ -134,7 +134,9 @@ fn marker_parameters(marker: &PrimView<'_>) -> Json {
         let value = marker.value(attr)?.as_str()?;
         Some((name, json!(value)))
     });
-    Json::Object(named.collect())
+    let mut all = serde_json::Map::new();
+    all.extend(named);
+    Json::Object(all)
 }
 
 fn arg<'j>(args: &'j Json, key: &str) -> Result<&'j Json, String> {

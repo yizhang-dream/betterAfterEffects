@@ -28,6 +28,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use bae_model::ColdSort;
 use half::f16;
 use serde::{Deserialize, Serialize};
 
@@ -603,7 +604,7 @@ impl MediaEncoders {
     /// A set from explicit formats.
     pub fn from_formats(formats: impl IntoIterator<Item = Arc<dyn EncoderFormat>>) -> Self {
         let mut formats: Vec<_> = formats.into_iter().collect();
-        formats.sort_by_key(|format| std::cmp::Reverse(format.priority()));
+        formats.cold_sort_by_key(|format| std::cmp::Reverse(format.priority()));
         MediaEncoders { formats }
     }
 

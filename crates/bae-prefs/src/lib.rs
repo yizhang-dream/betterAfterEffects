@@ -54,11 +54,13 @@ pub struct Preferences {
 
 impl Default for Preferences {
     fn default() -> Self {
-        let values = schema::all()
+        // (`collect` would sort the whole list first, by a sort of its own.)
+        let mut values = BTreeMap::new();
+        let all = schema::all()
             .iter()
             .filter(|p| !matches!(p.key, keys::RAM_RESERVED_GB | keys::DISK_LIMIT_GB))
-            .map(|p| (p.key, default_json(p)))
-            .collect();
+            .map(|p| (p.key, default_json(p)));
+        values.extend(all);
         Self {
             values,
             extra: Map::new(),

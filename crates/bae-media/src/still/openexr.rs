@@ -6,6 +6,7 @@ use bae_gpu::{
     channels::{Channel, ChannelInfo, ChannelKind, ChannelPlanes, FootageChannels},
     transfer, wgpu,
 };
+use bae_model::{ColdCollect, ColdSort};
 use exr::{
     block::{UncompressedBlock, reader::ChunksReader},
     error::UnitResult,
@@ -676,7 +677,7 @@ fn crypto_layers(
                 let id = bae_model::effect::exr::encoded_id(u32::from_str_radix(&hex, 16).ok()?);
                 Some((id, name))
             })
-            .collect();
+            .cold_map();
         // Two names can point at one pass: its table goes to the first.
         if !prefixes.remove(&prefix) {
             continue;
@@ -688,7 +689,7 @@ fn crypto_layers(
             dominant: Default::default(),
         });
     }
-    result.sort_by(|a, b| a.name.cmp(&b.name));
+    result.cold_sort_by(|a, b| a.name.cmp(&b.name));
     result
 }
 

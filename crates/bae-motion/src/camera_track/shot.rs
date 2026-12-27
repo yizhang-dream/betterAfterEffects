@@ -6,6 +6,7 @@ use super::{
     geometry::{self, Pair},
 };
 use bae_anim::glam::{DVec2, DVec3};
+use bae_model::ColdSort;
 use rayon::prelude::*;
 use std::collections::BTreeMap;
 
@@ -433,7 +434,7 @@ impl Shot {
             pairs.extend(best);
         }
         let spread = |p: &Vec<Pair>| median(p.iter().map(|(a, b)| a.distance(*b)));
-        pairs.sort_by(|a, b| spread(b).total_cmp(&spread(a)));
+        pairs.cold_sort_by(|a, b| spread(b).total_cmp(&spread(a)));
         pairs.truncate(8);
         if pairs.is_empty() {
             return Err(Trouble::Links);
@@ -503,7 +504,7 @@ impl Shot {
         if starts.is_empty() {
             return Err(Trouble::Features);
         }
-        starts.sort_by(|a, b| b.0.total_cmp(&a.0));
+        starts.cold_sort_by(|a, b| b.0.total_cmp(&a.0));
         // One start per stretch of the shot.
         let mut apart: Vec<(usize, usize)> = Vec::new();
         for (_, i, j) in starts {
@@ -521,7 +522,7 @@ impl Shot {
             .par_iter()
             .flat_map(|&(i, j)| self.starts(keys, i, j, flat, cancelled))
             .collect();
-        starts.sort_by(|a, b| a.error.total_cmp(&b.error));
+        starts.cold_sort_by(|a, b| a.error.total_cmp(&b.error));
         Ok(starts)
     }
 
@@ -559,7 +560,7 @@ impl Shot {
         if cancelled() {
             return Err(Trouble::Stopped);
         }
-        grown.sort_by(|a, b| a.error.total_cmp(&b.error));
+        grown.cold_sort_by(|a, b| a.error.total_cmp(&b.error));
         // The next best where the best leads nowhere.
         let mut trouble = None;
         for Start {

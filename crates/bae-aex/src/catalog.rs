@@ -16,6 +16,7 @@ use bae_aex_host::model::effect_def;
 use bae_aex_host::pipl::{MatchName, PluginDescriptor};
 use bae_aex_host::scan::{Found, Installed, scan};
 use bae_app::Owner;
+use bae_model::ColdCollect;
 use bae_plugin::{AppEffectRegistries, Notice, NoticeKind, Notices};
 use bae_render::effect::registry_id;
 use parking_lot::{Mutex, MutexGuard};
@@ -616,7 +617,7 @@ fn installed_effects(
             .iter()
             .cloned()
             .map(|e| (e.match_name.clone(), e))
-            .collect();
+            .cold_map();
         all.extend(own.map(|e| (e.match_name.clone(), e)));
         all.into_values().collect()
     })

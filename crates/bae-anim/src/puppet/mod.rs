@@ -21,7 +21,7 @@ pub use shape::{Mask, TRACE_CELLS, grid, mesh_of, reach, traced};
 
 use std::collections::HashMap;
 
-use bae_model::{PrimType, Value};
+use bae_model::{ColdSort, PrimType, Value};
 use glam::DVec2;
 
 use crate::EvaluatedPrim;
@@ -184,7 +184,7 @@ impl Mesh {
             (own, pins)
         };
         let mut parts: Vec<_> = parts.into_iter().map(split).collect();
-        parts.sort_by_key(|(_, pins)| pins.iter().map(|(i, _)| i + 1).min());
+        parts.cold_sort_by_key(|(_, pins)| pins.iter().map(|(i, _)| i + 1).min());
         parts
     }
 }
