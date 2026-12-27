@@ -28,7 +28,7 @@ pub(crate) use bae_import::{footage as script_footage, formats, guess_alpha};
 use bae_media::SequenceMode;
 use bae_model::PrimPath;
 use bae_motion::query;
-use bae_ui::files::{OpenRequest, SharedFilePicker};
+use bae_ui::files::{ImportSelection, OpenRequest, SharedFilePicker};
 use bae_ui::{PanelContext, tr};
 use serde_json::json;
 
@@ -330,17 +330,37 @@ fn choose_import(
         &selection.paths,
         folder,
         None,
-        if !selection.sequences {
-            SequenceMode::Single
-        } else if selection.alphabetical {
-            SequenceMode::Alphabetical
-        } else {
-            SequenceMode::Sequence
-        },
+        chosen_mode(&selection),
         create_comp || selection.create_comp,
         selection.photoshop_kind,
     );
     true
+}
+
+/// How the panel's check boxes say the chosen pictures are read.
+fn chosen_mode(selection: &ImportSelection) -> SequenceMode {
+    if !selection.sequences {
+        SequenceMode::Single
+    } else if selection.alphabetical {
+        SequenceMode::Alphabetical
+    } else {
+        SequenceMode::Sequence
+    }
+}
+
+/// One file for an item that is there already, and how it is read: a numbered
+/// picture as its sequence or alone, as File > Import asks it (AE).
+fn choose_one(cx: &PanelContext<'_>, title: String) -> Option<(PathBuf, SequenceMode)> {
+    let request = OpenRequest {
+        title,
+        filters: Vec::new(),
+        multiple: false,
+        folders: false,
+    };
+    let picker = cx.resources.get::<SharedFilePicker>()?;
+    let selection = picker.0.import(&request);
+    let mode = chosen_mode(&selection);
+    Some((selection.paths.into_iter().next()?, mode))
 }
 
 /// The footage item File > Replace Footage acts on: the one selected in the
@@ -547,20 +567,11 @@ pub(crate) fn set_proxy_file(cx: &mut PanelContext<'_>, session: &SharedSession)
         why::say(cx, ids::SET_PROXY_FILE, why::NO_FOOTAGE);
         return;
     }
-    let request = OpenRequest {
-        title: tr("Set Proxy File").to_owned(),
-        filters: Vec::new(),
-        multiple: false,
-        folders: false,
-    };
-    let Some(path) = SharedFilePicker::open(cx.resources, &request)
-        .into_iter()
-        .next()
-    else {
+    let Some((path, mode)) = choose_one(cx, tr("Set Proxy File").to_owned()) else {
         return;
     };
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
-    let mut probed = probe(&[path], &defaults);
+    let mut probed = probe_selected(&[path], &defaults, mode);
     if let Some(file) = probed.files.pop() {
         cx.invoke_with("item.set_proxy", json!({"items": items, "file": file}));
     }
@@ -636,22 +647,14 @@ pub(crate) fn choose_replacement(cx: &mut PanelContext<'_>, item: PrimPath) {
     // Which file is asked for, of several that are missing.
     let name = cx.stage.prim(&item).map(|v| query::display_name(&v));
     let title = tr("Replace Footage File");
-    let request = OpenRequest {
-        title: name.map_or_else(|| title.to_owned(), |name| format!("{title} ({name})")),
-        filters: Vec::new(),
-        multiple: false,
-        folders: false,
-    };
-    let Some(path) = SharedFilePicker::open(cx.resources, &request)
-        .into_iter()
-        .next()
-    else {
+    let title = name.map_or_else(|| title.to_owned(), |name| format!("{title} ({name})"));
+    let Some((path, mode)) = choose_one(cx, title) else {
         return;
     };
-    if locate::start(cx, &item, &path) {
+    if locate::start(cx, &item, &path, mode) {
         return;
     }
-    replace_individual(cx, item, path, None);
+    replace_individual(cx, item, path, mode, None);
 }
 
 /// Another file for `item`, in one undo step with the rest of `group`.
@@ -659,13 +662,14 @@ fn replace_individual(
     cx: &mut PanelContext<'_>,
     item: PrimPath,
     path: PathBuf,
+    sequence: SequenceMode,
     group: Option<bae_model::UndoGroup>,
 ) {
     let defaults = ImportDefaults::of(&crate::prefs::current(cx.resources));
     if queue_psd_replace(cx, &path, &item, &defaults) {
         return;
     }
-    let mut probed = probe(&[path], &defaults);
+    let mut probed = probe_selected(&[path], &defaults, sequence);
     if let Some(file) = probed.files.pop() {
         auto_reload::invalidate(cx.resources, &file.path);
         let keep = crate::prefs::current(cx.resources)
