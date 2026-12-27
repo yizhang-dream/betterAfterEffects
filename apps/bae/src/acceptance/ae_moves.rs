@@ -167,7 +167,8 @@ fn projects(dir: &Path) -> Vec<PathBuf> {
     all
 }
 
-/// Opened and saved, nothing changed: the same file, byte for byte.
+/// Opened and saved, nothing changed: the same file, byte for byte. One of an older After
+/// Effects is converted, as in AE 26 (#2499), and nothing else.
 #[test]
 fn a_project_nothing_was_changed_in_is_the_same_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -176,10 +177,9 @@ fn a_project_nothing_was_changed_in_is_the_same_file() {
         let mut h = open(&file);
         let to = file.with_extension("again.aep");
         h.state_mut().doc.save_a_copy(&to).unwrap();
-        assert!(
-            std::fs::read(&to).unwrap() == std::fs::read(&file).unwrap(),
-            "{file:?}"
-        );
+        let was = std::fs::read(&file).unwrap();
+        let was = bae_interop_ae::aep::current(&was).unwrap_or(was);
+        assert!(std::fs::read(&to).unwrap() == was, "{file:?}");
         count += 1;
     }
     assert!(count > 60);
