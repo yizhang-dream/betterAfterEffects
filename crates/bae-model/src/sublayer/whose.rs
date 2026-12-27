@@ -703,7 +703,8 @@ impl Sublayer {
     }
 
     /// `revert` was left when its step was undone (or done again); now that is
-    /// done again (or undone). If nothing covers it by now, it is there again.
+    /// done again (or undone). What the step wrote is there again if nothing
+    /// covers it by now (or gone, if what covered it is).
     pub(crate) fn turned_back(&mut self, revert: &Revert) -> Result<Vec<Change>> {
         let mut changes = Vec::new();
         let (Act::Do(op), Some(id)) = (&revert.act, revert.node) else {
@@ -713,31 +714,36 @@ impl Sublayer {
             return Ok(changes);
         };
         for mark in &revert.marks {
+            let step = if revert.again { mark.was } else { mark.is };
             let mut reader = Reader::new(self);
-            let spot = |write| (id, attr.to_owned(), mark.part, write);
-            let is = spot(reader.whose(mark.is));
-            let was = spot(reader.whose(mark.was));
+            let now = reader.whose(self.last_write(id, attr, mark.part));
+            let spot = (id, attr.to_owned(), mark.part, reader.whose(step));
             let turns = &mut self.whose.turns;
-            if revert.again {
-                turns.unhang(&was);
-                turns.gone.insert(was);
-                continue;
-            }
-            if !turns.gone.remove(&is) {
-                continue;
-            }
-            let (Some((old, _)), Some(held)) =
-                (turns.under.get(&is).cloned(), turns.held.get(&is).cloned())
-            else {
+            let Some((old, was)) = turns.under.get(&spot).cloned() else {
                 continue;
             };
-            let (_, under) = turns.settle(was, old);
-            let now = self.last_write(id, attr, mark.part);
-            if Reader::new(self).whose(now) != under {
+            // What is to be there, by which write, if `on` is there now.
+            let under = (id, attr.to_owned(), mark.part, was);
+            let (value, write, on) = match revert.again {
+                true => {
+                    turns.unhang(&spot);
+                    turns.gone.insert(spot.clone());
+                    let (value, write) = turns.settle(under, old);
+                    (value, write, spot.3)
+                }
+                false => {
+                    turns.gone.remove(&spot);
+                    let Some(held) = turns.held.get(&spot).cloned() else {
+                        continue;
+                    };
+                    (held, spot.3, turns.settle(under, old).1)
+                }
+            };
+            if now != on {
                 continue;
             }
             let mut spec = self.attr(&path, attr).cloned().unwrap_or_default();
-            held.put(&mut spec);
+            value.put(&mut spec);
             let applied = self.apply(&Op::SetAttr {
                 path: path.clone(),
                 attr: attr.to_owned(),
@@ -745,7 +751,7 @@ impl Sublayer {
             })?;
             changes.extend(applied.changes);
             let there = [Mark {
-                was: mark.is,
+                was: write,
                 ..*mark
             }];
             self.settle_marks(id, attr, &there, &applied.marks)?;
