@@ -302,10 +302,16 @@ fn line_shape(lines: &[Line]) -> Vec<String> {
         .iter()
         .flat_map(|l| match l {
             Line::Sep => vec!["-".to_owned()],
-            // The effect categories (greyed in both).
+            // The effect categories, each with its effects (#2516).
             Line::Item(t, None) if t == "<effects>" => catalog::effect_categories()
                 .iter()
-                .map(|c| (*c).to_owned())
+                .map(|c| {
+                    let all = crate::effects::directory().iter();
+                    let mut names: Vec<_> =
+                        all.filter(|e| e.category == *c).map(|e| e.name).collect();
+                    names.sort_by_cached_key(|n| crate::effects::menu_sort_key(n));
+                    format!("{c} > [{}]", names.join(", "))
+                })
                 .collect(),
             Line::Item(t, None) => vec![crate::timeline::menus::menu_title(leak(t)).to_owned()],
             Line::Item(t, Some(sub)) => vec![format!("{t} > [{}]", line_shape(sub).join(", "))],
