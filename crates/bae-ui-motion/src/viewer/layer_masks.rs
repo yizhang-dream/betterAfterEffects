@@ -9,7 +9,7 @@ use bae_anim::glam::DVec2;
 use bae_model::{BezierPath, PrimPath};
 use bae_motion::query::CompInfo;
 use bae_ui::PanelContext;
-use egui::{Key, Rect, Sense, Ui};
+use egui::{Key, Ui};
 
 use super::path_edit::{Hit, PathDrag, VertexSelection};
 use super::{feather_tool, overlay, path_edit, pen_tool, select_tool, shape_tool};
@@ -55,18 +55,27 @@ impl LayerMasks {
         }
     }
 
+    /// Leaves what is being drawn or dragged as it was.
+    pub(crate) fn cancel(&mut self) {
+        if self.busy() {
+            let vertices = std::mem::take(&mut self.select.vertices);
+            *self = Self::default();
+            self.select.vertices = vertices;
+        }
+    }
+
     /// One frame of `tool` over the picture of `layer`, which `comp` is of and shows
-    /// all masks of.
+    /// all masks of; `resp`: of the picture's area.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn frame(
         &mut self,
         ui: &Ui,
+        resp: &egui::Response,
         cx: &mut PanelContext<'_>,
         session: &SharedSession,
         info: &CompInfo,
         comp: &EvaluatedComp,
         view: &View,
-        area: Rect,
         layer: &PrimPath,
         tool: Tool,
     ) {
@@ -85,8 +94,7 @@ impl LayerMasks {
         {
             nudge.commit(cx, session, info);
         }
-        let resp = ui.interact(area, ui.id().with("layer_masks"), Sense::click_and_drag());
-        let painter = ui.painter_at(area);
+        let painter = ui.painter_at(resp.rect);
         // As in the Composition panel: Cmd/Ctrl makes the pen the Selection tool, and
         // with Alt/Option the Selection tool the pen over a path.
         let (command, alt) = ui.input(|i| (i.modifiers.command, i.modifiers.alt));
@@ -108,7 +116,7 @@ impl LayerMasks {
         shape_tool::frame(
             &mut self.shape,
             ui,
-            &resp,
+            resp,
             cx,
             session,
             info,
@@ -124,7 +132,7 @@ impl LayerMasks {
         let pen = pen_tool::frame(
             &mut self.pen,
             ui,
-            &resp,
+            resp,
             cx,
             session,
             info,
@@ -137,7 +145,7 @@ impl LayerMasks {
         feather_tool::frame(
             &mut self.feather,
             ui,
-            &resp,
+            resp,
             cx,
             session,
             info,
@@ -150,7 +158,7 @@ impl LayerMasks {
         let select = select_tool::frame(
             &mut self.select,
             ui,
-            &resp,
+            resp,
             cx,
             session,
             info,

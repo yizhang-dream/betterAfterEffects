@@ -1011,6 +1011,7 @@ fn roto_gpu_freeze_finishes_inclusive_range_and_keeps_the_seed() {
 fn masks_are_made_and_changed_in_the_layer_panel() {
     use crate::tools::Tool;
     let mut h = Harness::new();
+    h.resources.insert(crate::tools::SharedTools::default());
     let (comp, solid, shape) = h.comp_with_layers();
     h.run(
         "attr.set",

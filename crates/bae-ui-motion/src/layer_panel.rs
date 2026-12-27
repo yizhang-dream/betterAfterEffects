@@ -579,7 +579,7 @@ impl Panel for LayerPanel {
                 .and_then(|l| l.value("source").and_then(|v| v.as_prim_ref()).cloned());
             let aspect = self.display.aspect(cx.stage, source.as_ref());
             let size = vec2(one.width as f32 * aspect, one.height as f32);
-            let panning = self.navigate(ui, cx, area, size);
+            let (panning, picture) = self.navigate(ui, cx, area, size);
             let (mut view, shown_mag) = self.view(area, size, ui.ctx().pixels_per_point());
             mag = shown_mag;
             view.aspect = aspect;
@@ -664,7 +664,9 @@ impl Panel for LayerPanel {
             {
                 let mut masked = with_masks(&plain, evaluated);
                 self.masks.show_edit(&mut masked);
-                (self.masks).frame(ui, cx, &session, &info, &masked, &view, area, &layer, tool);
+                (self.masks).frame(
+                    ui, &picture, cx, &session, &info, &masked, &view, &layer, tool,
+                );
                 if makes && self.masks.busy() {
                     self.show = Show::Masks;
                 }
@@ -822,7 +824,13 @@ impl LayerPanel {
     }
 
     /// Return true while a pinch or Space takes the pointer away from the tool.
-    fn navigate(&mut self, ui: &Ui, cx: &PanelContext<'_>, area: Rect, size: egui::Vec2) -> bool {
+    fn navigate(
+        &mut self,
+        ui: &Ui,
+        cx: &PanelContext<'_>,
+        area: Rect,
+        size: egui::Vec2,
+    ) -> (bool, egui::Response) {
         let ppp = ui.ctx().pixels_per_point();
         let resp = ui.interact(
             area,
@@ -833,7 +841,9 @@ impl LayerPanel {
             if touch.zoom_delta != 1.0 {
                 self.zoom_by(touch.zoom_delta, touch.center_pos, area, size, ppp);
             }
-            return true;
+            // The first finger had begun to draw or drag.
+            self.masks.cancel();
+            return (true, resp);
         }
         // The viewer's wheel rules (#571): one shared reading.
         if let Some(pointer) = crate::viewer::wheel_pos(ui, &resp, area) {
@@ -864,7 +874,10 @@ impl LayerPanel {
             self.pan += w.pan;
         }
         let tool = crate::tools::shared(cx.resources).lock().current();
-        let space = ui.input(|i| i.key_down(egui::Key::Space)) && !ui.ctx().text_edit_focused();
+        // (Space moves the mask being drawn.)
+        let space = ui.input(|i| i.key_down(egui::Key::Space))
+            && !ui.ctx().text_edit_focused()
+            && !self.masks.busy();
         let hand = tool == crate::tools::Tool::Hand || space;
         let middle = crate::viewer::middle_drag(ui, ui.id().with("layer_middle"), area);
         self.pan += crate::viewer::hand_pan(ui, middle);
@@ -884,7 +897,7 @@ impl LayerPanel {
                 self.zoom_by(m / mag, p, area, size, ppp);
             }
         }
-        space
+        (space, resp)
     }
 
     /// The comp at `time`, sampled images included.
