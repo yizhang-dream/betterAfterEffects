@@ -136,9 +136,12 @@ fn pictures_as_after_effects_draws_them() {
     assert_eq!((same, all), (105, 120));
 }
 
-/// A GIF of 8 x 8 with these pictures: what stands before each one's place, its place, its
-/// flags and the pixels. Codes of a byte each, cleared before they would need a ninth bit.
-fn gif(pictures: &[(&[u8], [u8; 4], u8, Vec<u8>)]) -> Vec<u8> {
+/// A picture: what stands before its place, its place, its flags and the pixels.
+type Picture<'a> = (&'a [u8], [u8; 4], u8, Vec<u8>);
+
+/// A GIF of 8 x 8 with these pictures. Codes of a byte each, cleared before they would need a
+/// ninth bit.
+fn gif(pictures: &[Picture<'_>]) -> Vec<u8> {
     let mut out = b"GIF89a\x08\0\x08\0\xf6\0\0".to_vec();
     (0..128).for_each(|n| out.extend([n; 3]));
     for (before, [x, y, w, h], flags, pixels) in pictures {
