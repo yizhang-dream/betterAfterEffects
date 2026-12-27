@@ -27,6 +27,7 @@ mod ae_shells;
 pub mod artwork;
 mod assist;
 mod audio_analysis;
+pub mod background;
 pub mod catalog;
 mod common;
 mod comp_effects;

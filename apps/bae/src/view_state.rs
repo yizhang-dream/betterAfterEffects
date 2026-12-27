@@ -337,7 +337,7 @@ pub fn confirm_quit(
 }
 
 /// The name of the composition the render queue renders.
-fn rendering(app: &App) -> Option<String> {
+pub fn rendering(app: &App) -> Option<String> {
     app.resource::<bae_ui_motion::SharedRenderQueue>()?
         .lock()
         .rendering()

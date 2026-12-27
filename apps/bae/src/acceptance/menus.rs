@@ -131,6 +131,8 @@ const BAE_ONLY: &[&str] = &[
     "shell.file.branches.delete",
     // Window ▸ Activity Log (#1267).
     "shell.window.activity_log",
+    // Help ▸ Check for Updates….
+    "shell.help.check_updates",
 ];
 
 /// The rest of AE's menu bar (`menu.*` ids) comes from the AE command catalog,
@@ -965,6 +967,7 @@ fn walk_screens(h: &mut Ui, mut each: impl FnMut(&str, &Ui)) {
     h.state_mut().invoke(Invocation::new(ids::ABOUT));
     settle(h);
     each("about", h);
+    key(h, Modifiers::NONE, Key::Escape);
     for ws in ["review", "agent"] {
         h.state_mut().invoke(Invocation::with_params(
             ids::SWITCH_WORKSPACE,

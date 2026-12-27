@@ -114,6 +114,7 @@ pub(super) fn launch(
     std::thread::Builder::new()
         .name("motion-tracker".into())
         .spawn(move || {
+            let _working = crate::background::Working::begin();
             // Tests on every core would leave it no time at all.
             if !cfg!(test) {
                 bae_gpu::warm_up::lower_priority();

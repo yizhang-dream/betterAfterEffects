@@ -585,8 +585,9 @@ fn chinese_ui_names_new_items_in_chinese() {
     };
     assert!(texts.iter().any(|t| t.contains(build)), "{texts:?}");
     assert!(texts.iter().any(|t| t == "许可证：Apache-2.0"), "{texts:?}");
-    assert!(texts.iter().any(|t| t == "关闭窗口"), "About: {texts:?}");
+    assert!(texts.iter().any(|t| t == "BAE 交流 1 群"), "{texts:?}");
     check(&h, "about", &mut problems);
+    key(&mut h, Modifiers::NONE, Key::Escape);
 
     // The suggested file name of Save As.
     h.state_mut().dialogs.save.push_back(None);
@@ -691,6 +692,7 @@ fn english_ui_names_new_items_in_english() {
         "{texts:?}"
     );
     check(&h, "about", &mut problems);
+    key(&mut h, Modifiers::NONE, Key::Escape);
     h.state_mut().dialogs.save.push_back(None);
     key(&mut h, Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
     assert_eq!(h.state().dialogs.suggested, ["Untitled Project.bae"]);
