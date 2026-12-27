@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 struct Source {
     item: PrimPath,
@@ -146,6 +146,30 @@ fn read_photoshop(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
     Ok((file, document))
 }
 
+/// [`read_photoshop`] of a file that Photoshop may still be saving: BAE comes to the front
+/// before a large one is whole. It is read until it can be and is the same after as before,
+/// for a quarter of a minute at most.
+fn read_when_saved(path: &Path) -> Result<(Arc<PsdFile>, Document), String> {
+    use crate::footage_status::saving::just_saved;
+    let stamp = || {
+        let file = path.metadata().ok()?;
+        Some((file.len(), file.modified().ok()))
+    };
+    let mut wait = Duration::from_millis(250);
+    loop {
+        let before = stamp();
+        let read = read_photoshop(path);
+        let after = stamp();
+        let whole = read.is_ok() && before == after;
+        let saving = after.is_none_or(|stamp| just_saved(stamp, SystemTime::now()));
+        if whole || !saving || wait > Duration::from_secs(8) {
+            return read;
+        }
+        std::thread::sleep(wait);
+        wait *= 2;
+    }
+}
+
 fn run(scans: mpsc::Receiver<Scan>, complete: mpsc::Sender<Batch>) {
     let mut sequences = Stamps::new();
     // Photoshop files that could not be read, as they were then: said once.
@@ -237,8 +261,11 @@ fn run(scans: mpsc::Receiver<Scan>, complete: mpsc::Sender<Batch>) {
             if !scan.forced && unreadable.get(&path) == Some(&version) {
                 return None;
             }
-            let read = read_photoshop(&path);
-            if read.is_err() {
+            let read = read_when_saved(&path);
+            let time = current.mtime_ms.and_then(|ms| u64::try_from(ms).ok());
+            let time = time.map(|ms| SystemTime::UNIX_EPOCH + Duration::from_millis(ms));
+            let saving = crate::footage_status::saving::just_saved((0, time), SystemTime::now());
+            if read.is_err() && !saving {
                 unreadable.insert(path.clone(), version);
             } else {
                 unreadable.remove(&path);
@@ -634,6 +661,8 @@ mod tests {
         stage: Stage,
         resources: Resources,
         items: Vec<PrimPath>,
+        /// How often [`Self::look`] looks.
+        patience: usize,
         _dir: tempfile::TempDir,
     }
 
@@ -671,6 +700,7 @@ mod tests {
                 stage,
                 resources,
                 items,
+                patience: 60,
                 _dir: dir,
             }
         }
@@ -685,12 +715,19 @@ mod tests {
             file.set_modified(time).unwrap();
         }
 
+        /// The time of the file is that of an hour ago.
+        fn age(&self) {
+            let file = std::fs::File::options().write(true).open(&self.file);
+            let ago = SystemTime::now() - Duration::from_secs(3600);
+            file.unwrap().set_modified(ago).unwrap();
+        }
+
         /// What BAE runs once it looked at the files, which it then does.
         fn look(&mut self) -> Vec<(String, serde_json::Value)> {
             let ctx = egui::Context::default();
             let id = bae_ui::PanelId::new("test");
             let mut asked = Vec::new();
-            for _ in 0..60 {
+            for _ in 0..self.patience {
                 let mut requests = bae_ui::PanelRequests::default();
                 let mut cx = PanelContext::new(
                     &id,
@@ -801,11 +838,40 @@ mod tests {
     fn a_photoshop_file_that_cannot_be_read_is_said_once() {
         let mut p = Layers::new(&["a", "b"]);
         p.change(&psd(&["a", "b"])[..40]);
+        p.age();
         check_opened(&p.resources, p.items.clone());
         assert_eq!(p.look(), []);
         assert!(p.alert().unwrap().contains("art.psd"));
         check_opened(&p.resources, p.items.clone());
         assert_eq!(p.look(), []);
         assert_eq!(p.alert(), None);
+    }
+
+    /// BAE comes to the front while Photoshop is still saving (#2643): half of the file is there,
+    /// of the length and time it has in the end. It is waited for, and nothing is said.
+    #[test]
+    fn a_photoshop_file_that_is_being_saved_is_waited_for() {
+        let mut p = Layers::new(&["a", "b", "c"]);
+        let whole = psd(&["c", "a", "b"]);
+        let mut half = whole.clone();
+        half[26..].fill(0xff);
+        std::fs::write(&p.file, &half).unwrap();
+        let time = SystemTime::now() + Duration::from_secs(5);
+        let stamp = |file: &std::path::Path| {
+            let file = std::fs::File::options().write(true).open(file).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        stamp(&p.file);
+        check_opened(&p.resources, p.items.clone());
+        assert_eq!(p.look(), []);
+        assert_eq!(p.alert(), None);
+
+        std::fs::write(&p.file, &whole).unwrap();
+        stamp(&p.file);
+        p.patience = 2000;
+        let asked = p.look();
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(p.alert(), None);
+        assert_eq!(p.value(0, "psd:layer"), Some(Value::Int(!1)));
     }
 }

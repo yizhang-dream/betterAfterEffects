@@ -126,6 +126,21 @@ impl MediaError {
         )
     }
 
+    /// Whether the file is only held by another program now: it is being saved, or put in the
+    /// place of the one before.
+    pub fn is_held(&self) -> bool {
+        /// `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION`.
+        const HELD: [i32; 2] = [32, 33];
+        let Self::Io { source, .. } = self else {
+            return false;
+        };
+        cfg!(windows)
+            && source
+                .raw_os_error()
+                .is_some_and(|code| HELD.contains(&code))
+            || source.kind() == std::io::ErrorKind::NotFound
+    }
+
     /// A [`MediaError::Decode`] for `path`.
     pub fn decode(path: &Path, message: impl fmt::Display) -> Self {
         MediaError::Decode {

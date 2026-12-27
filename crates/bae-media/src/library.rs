@@ -1241,6 +1241,8 @@ struct Failure {
     why: String,
     /// [`MediaError::needs_component`].
     component: bool,
+    /// [`MediaError::is_held`].
+    held: bool,
 }
 
 impl std::fmt::Debug for MediaLibrary {
@@ -1286,6 +1288,11 @@ impl MediaLibrary {
         Some(self.failed.lock().get(path)?.why.clone())
     }
 
+    /// Whether `path` did not open because another program had it then.
+    pub fn was_held(&self, path: &Path) -> bool {
+        self.failed.lock().get(path).is_some_and(|f| f.held)
+    }
+
     /// Whether the decoder component is what `path` needs. A movie that nobody tried yet
     /// is opened for that, and closed again.
     pub fn needs_component(&self, path: &Path) -> bool {
@@ -1312,6 +1319,7 @@ impl MediaLibrary {
         let failure = Failure {
             why: error.to_string(),
             component: error.needs_component(),
+            held: error.is_held(),
         };
         self.failed.lock().insert(path.to_owned(), failure);
     }

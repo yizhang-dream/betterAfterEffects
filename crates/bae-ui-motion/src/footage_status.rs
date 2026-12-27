@@ -41,8 +41,10 @@ impl Unavailable {
     }
 }
 
+pub(crate) mod saving;
+
 pub(crate) type Items = Arc<HashMap<PrimPath, Unavailable>>;
-type Stamp = (u64, Option<std::time::SystemTime>);
+pub(crate) type Stamp = (u64, Option<std::time::SystemTime>);
 
 /// The files of the footage for who has no [`egui::Context`] at hand (the
 /// sound of the previews): what [`FootageStatus`] found last.
@@ -98,6 +100,22 @@ impl Snapshot {
     /// The files that only the decoder component would read.
     pub fn needing_decoder(&self) -> Vec<PathBuf> {
         self.files_that(|why| matches!(why, Unavailable::NeedsDecoder(_)))
+    }
+
+    /// The files that could not be read and may be whole by now: to be opened anew, and when
+    /// to look again.
+    fn being_saved(
+        &self,
+        library: &bae_media::MediaLibrary,
+        saving: &Mutex<saving::Tries>,
+    ) -> (Vec<PathBuf>, Option<Instant>) {
+        let files = self.files_that(|why| *why != Unavailable::Missing);
+        let files = files.iter().filter_map(|path| {
+            let stamp = *self.stamps.get(path)?;
+            Some((path.as_path(), stamp, library.was_held(path)))
+        });
+        let (now, clock) = (Instant::now(), std::time::SystemTime::now());
+        saving.lock().unwrap().due(files, now, clock)
     }
 
     fn files_that(&self, are: impl Fn(&Unavailable) -> bool) -> Vec<PathBuf> {
@@ -180,6 +198,9 @@ struct State {
     again: bool,
     /// A movie turned out to need the component: the next scan is not to wait.
     soon: bool,
+    /// What another program was saving when it was read, and when it is read again.
+    saving: Arc<Mutex<saving::Tries>>,
+    retry: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -263,8 +284,10 @@ impl FootageStatus {
             }
             return Some(state.snapshot.clone());
         }
-        let due =
-            state.again || state.soon || state.checked.is_none_or(|at| at.elapsed() >= RECHECK);
+        let due = state.again
+            || state.soon
+            || state.checked.is_none_or(|at| at.elapsed() >= RECHECK)
+            || state.retry.is_some_and(|at| at <= Instant::now());
         if !state.running && due {
             state.running = true;
             let again = std::mem::take(&mut state.again);
@@ -274,6 +297,7 @@ impl FootageStatus {
             let previous = state.snapshot.clone();
             let library = crate::media_library::shared(resources);
             let look = state.look.clone();
+            let saving = state.saving.clone();
             let shared = self.state.clone();
             let repaint = ctx.clone();
             let spawned = std::thread::Builder::new()
@@ -286,14 +310,24 @@ impl FootageStatus {
                         files.iter().for_each(|path| library.invalidate(path));
                     }
                     let mut next = check(&inputs, library.as_deref(), &mut look.lock().unwrap());
-                    let changed =
-                        again || previous.files != next.files || previous.stamps != next.stamps;
+                    let (due, retry) = match &library {
+                        Some(library) => next.being_saved(library, &saving),
+                        None => Default::default(),
+                    };
+                    if let Some(library) = &library {
+                        due.iter().for_each(|path| library.invalidate(path));
+                    }
+                    let changed = again
+                        || !due.is_empty()
+                        || previous.files != next.files
+                        || previous.stamps != next.stamps;
                     next.generation = previous.generation + u64::from(changed);
                     if changed && let Some(library) = &library {
                         previous.invalidate_changes(&next, library);
                     }
                     let mut state = shared.lock().unwrap();
                     state.running = false;
+                    state.retry = retry;
                     let stale = !Arc::ptr_eq(&inputs, &state.inputs);
                     let redraw =
                         stale || changed || state.checked.is_none() || previous.items != next.items;
@@ -306,7 +340,8 @@ impl FootageStatus {
                     if redraw {
                         repaint.request_repaint();
                     }
-                    repaint.request_repaint_after(RECHECK);
+                    let wait = retry.map(|at| at.saturating_duration_since(Instant::now()));
+                    repaint.request_repaint_after(wait.unwrap_or(RECHECK).min(RECHECK));
                     // (Not in the scan: the viewer waits for that.)
                     if !stale
                         && let Some(library) = &library
@@ -804,6 +839,53 @@ mod tests {
         assert_eq!(library.generation(), before + 2);
         assert_eq!(library.open_error(&broken), None);
         assert_eq!(named(again.needing_decoder()), ["clip.mkv"]);
+    }
+
+    /// A picture read while it was being saved, by the length and time it has in the end: it
+    /// is opened anew by itself (it stayed missing, #2643).
+    #[test]
+    fn footage_read_while_it_was_saved_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("plate.png");
+        let time = std::time::SystemTime::now();
+        let write = |bytes: &[u8]| {
+            std::fs::write(&path, bytes).unwrap();
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(time).unwrap();
+        };
+        let whole = crate::tests::PNG_1X1;
+        write(&vec![0; whole.len()]);
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let files = serde_json::json!({"files": [{"path": path}]});
+        reg.execute(&mut stage, &author, "item.import", files)
+            .unwrap();
+        let library = Arc::new(bae_media::MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        ));
+        let single = bae_media::OpenOptions::default();
+        assert!(library.source_info(&path, &single).is_err());
+        let mut resources = Resources::new();
+        resources.insert(library.clone());
+        let ctx = egui::Context::default();
+        let status = FootageStatus::shared(&ctx);
+        let wait = |until: &dyn Fn(&Snapshot) -> bool| {
+            let started = Instant::now();
+            while !until(&status.latest()) {
+                status.snapshot(&stage, &resources, &ctx);
+                assert!(started.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            status.latest().generation
+        };
+        let before = wait(&|s| !s.items.is_empty());
+        write(whole);
+        // Whoever shows it opens it again then.
+        wait(&|s| s.generation > before && s.items.is_empty());
+        assert!(library.source_info(&path, &single).is_ok());
     }
 
     /// Footage a package names only is found beside it, in one look for all of
