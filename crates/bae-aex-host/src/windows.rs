@@ -75,9 +75,6 @@ pub(crate) enum Shows {
     Asked,
     /// At once: they clicked on what opened it.
     AtOnce,
-    /// As soon as it waits for them: BAE stands still as long and could tell them nothing
-    /// (idle hooks).
-    OnceItWaits,
 }
 
 /// What a runner has open while BAE waits for its answer.
@@ -85,9 +82,9 @@ pub(crate) enum Shows {
 pub(crate) struct Open {
     #[cfg(windows)]
     looked: Option<Instant>,
-    /// Since when it has which window open, and whether that is a message box.
+    /// Since when it has which window open.
     #[cfg(windows)]
-    since: Option<(Instant, usize, bool)>,
+    since: Option<(Instant, usize)>,
     /// The windows it had open when it answered before: it does not wait in those.
     #[cfg(windows)]
     known: Vec<usize>,
@@ -100,14 +97,6 @@ impl Open {
     pub(crate) fn any(&self) -> bool {
         #[cfg(windows)]
         return self.since.is_some();
-        #[cfg(not(windows))]
-        false
-    }
-
-    /// It waits for the answer to a message box.
-    pub(crate) fn asks(&self) -> bool {
-        #[cfg(windows)]
-        return self.since.is_some_and(|(_, _, asks)| asks);
         #[cfg(not(windows))]
         false
     }
@@ -125,7 +114,7 @@ impl Open {
     /// The plug-in answered.
     pub(crate) fn answered(&mut self) {
         self.known
-            .extend(self.since.take().map(|(_, window, _)| window));
+            .extend(self.since.take().map(|(_, window)| window));
         (self.looked, self.waits) = (None, None);
     }
 
@@ -144,8 +133,8 @@ impl Open {
             return false;
         };
         let new = self.since.is_none();
-        let since = self.since.map_or(now, |(since, ..)| since);
-        self.since = Some((since, window.id, window.asks));
+        let since = self.since.map_or(now, |(since, _)| since);
+        self.since = Some((since, window.id));
         if !unseen {
             if new {
                 bring_forward(pid, window.id);
@@ -157,10 +146,6 @@ impl Open {
         }
         let picture = !window.asks && now.duration_since(since) < Self::PICTURE;
         let waits = !picture && now.duration_since(since) >= Self::BOX;
-        if waits && shows == Shows::OnceItWaits {
-            show(plugin);
-            return true;
-        }
         if waits && self.waits.is_none() {
             tracing::info!("{} waits for the user: {}", plugin.display(), window.says);
             self.waits = Some(Waits::begin(plugin, window.says, window.asks));

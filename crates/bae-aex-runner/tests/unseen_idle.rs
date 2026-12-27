@@ -1,12 +1,13 @@
-//! What a plug-in asks in its idle time: BAE stands still then, so the user cannot say that they
-//! want to see it. The plug-in starts again where they are, once, and asks there. With one of
-//! BAE's own (`examples/opens_windows.rs`).
+//! What a plug-in asks in its idle time: BAE goes on and says that it waits; once the user wants
+//! to see it the plug-in starts again where they are, and asks there. With one of BAE's own
+//! (`examples/opens_windows.rs`).
 #![cfg(windows)]
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bae_aex_host::windows;
 use bae_model::PrimPath;
 use bae_plugin::{AppEffectRegistries, Notices};
 use bae_render::{LayerContent, RenderComp, RenderEffect, RenderLayer, RenderRequest, Renderer};
@@ -22,7 +23,7 @@ fn question() -> windows_sys::Win32::Foundation::HWND {
 }
 
 #[test]
-fn what_is_asked_in_idle_time_is_seen_after_one_start() {
+fn what_is_asked_in_idle_time_waits_for_the_user() {
     let Some(gpu) = bae_gpu::testing::shared_context() else {
         return;
     };
@@ -40,7 +41,7 @@ fn what_is_asked_in_idle_time_is_seen_after_one_start() {
     }
     let said = || std::fs::read_to_string(&log).unwrap_or_default();
     let count = |what: &str| said().matches(what).count();
-    bae_aex_host::windows::watch(|| {});
+    windows::watch(|| {});
     let registries = AppEffectRegistries {
         definitions: Arc::new(bae_app::Registry::default()),
         effects: Arc::new(bae_app::Registry::default()),
@@ -86,45 +87,46 @@ fn what_is_asked_in_idle_time_is_seen_after_one_start() {
         bae_aex::effect::idle(None, stamp, script);
         began.elapsed()
     };
-    idle();
-    assert_eq!(count("idles"), 1, "{}", said());
-    let starts = count("starts");
-    assert!(question().is_null());
-
-    // It asks something, and once more later: by then it is where the user sees it.
-    for time in ["the first", "the second"] {
-        let answered = count("idle answered 6");
-        std::fs::write(&asks, "idle").unwrap();
-        // The user answers what they see, after a while.
-        let answers = std::thread::spawn(|| {
-            let end = Instant::now() + Duration::from_secs(60);
-            while question().is_null() {
-                assert!(Instant::now() < end, "the question is not seen");
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            // (Longer than an idle hook without a question may take.)
-            std::thread::sleep(Duration::from_secs(12));
-            // SAFETY: the box found; "Yes".
-            unsafe { win::PostMessageW(question(), win::WM_COMMAND, win::IDYES as usize, 0) };
-        });
+    // (BAE never stands still for it.)
+    let mut idle = || assert!(idle() < Duration::from_secs(1));
+    let mut until = |what: &str, is: &dyn Fn() -> bool| {
         let end = Instant::now() + Duration::from_secs(60);
-        let mut longest = Duration::ZERO;
-        while count("idle answered 6") == answered {
-            assert!(Instant::now() < end, "{time}: {}", said());
-            longest = longest.max(idle());
+        while !is() {
+            assert!(Instant::now() < end, "{what}: {}", said());
+            idle();
             std::thread::sleep(Duration::from_millis(50));
         }
-        answers.join().unwrap();
-        assert!(longest > Duration::from_secs(12), "{time}: {longest:?}");
-        assert_eq!(count("starts"), starts + 1, "{time}: {}", said());
+    };
+    until("idle time", &|| count("idles") > 0);
+    let starts = count("starts");
+
+    // It asks something: nobody sees it, BAE says so.
+    std::fs::write(&asks, "idle").unwrap();
+    until("it waits", &|| !windows::waiting().is_empty());
+    let waiting = windows::waiting();
+    assert!(waiting[0].says.contains("Is it all right?"), "{waiting:?}");
+    assert!(question().is_null());
+    assert_eq!(count("starts"), starts, "{}", said());
+
+    // The user wants to see it, and answers after a while: longer than a hook may take that
+    // asks nothing. Later questions they see at once.
+    windows::show(&waiting[0].plugin);
+    for wait in [12, 1] {
+        let answered = count("idle answered 6");
+        std::fs::write(&asks, "idle").unwrap();
+        until("the question is seen", &|| !question().is_null());
+        assert_eq!(windows::waiting(), []);
+        let since = Instant::now();
+        until("time", &|| since.elapsed() > Duration::from_secs(wait));
+        // SAFETY: the box found; "Yes".
+        unsafe { win::PostMessageW(question(), win::WM_COMMAND, win::IDYES as usize, 0) };
+        until("the answer", &|| count("idle answered 6") > answered);
+        assert_eq!(count("starts"), starts + 1, "{}", said());
     }
 
     // From then on it is as before, in the same process.
     let idles = count("idles");
-    for _ in 0..5 {
-        idle();
-    }
-    assert_eq!(count("idles"), idles + 5, "{}", said());
+    until("idle time again", &|| count("idles") > idles + 2);
     assert_eq!(count("starts"), starts + 1, "{}", said());
     let _ = std::fs::remove_dir_all(&folder);
 }
