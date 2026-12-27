@@ -1,0 +1,29 @@
+name: tmp windows undo
+on: { push: { branches: ['tmp/win-undo-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, RUST_BACKTRACE: 1, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-win-undo, save-if: true, cache-on-failure: true }
+      - name: run
+        run: |
+          set +e +o pipefail; mkdir -p $HOME/r; : > $HOME/r/log.txt
+          { echo "### cargo check --workspace --all-targets --keep-going"; ( cargo check --workspace --all-targets --keep-going ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          { echo "### cargo test -p bae-ui --lib -- history i18n agent"; ( cargo test -p bae-ui --lib -- history i18n agent ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          { echo "### cargo test -p bae-model --test undo_apart"; ( cargo test -p bae-model --test undo_apart ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          { echo "### cargo test -p bae-agent --no-fail-fast"; ( cargo test -p bae-agent --no-fail-fast ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          { echo "### cargo test -p bae --no-fail-fast -- agent_host document i18n agent_feed sharing_read_only"; ( cargo test -p bae --no-fail-fast -- agent_host document i18n agent_feed sharing_read_only ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          { echo "### cargo test -p bae-ui-motion --lib --no-fail-fast -- chinese origin reads preview_snapshot"; ( cargo test -p bae-ui-motion --lib --no-fail-fast -- chinese origin reads preview_snapshot ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          { echo "### cargo clippy -p bae-model -p bae-agent -p bae-ui -p bae --all-targets -- -D warnings"; ( cargo clippy -p bae-model -p bae-agent -p bae-ui -p bae --all-targets -- -D warnings ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) " >> $HOME/r/log.txt
+          echo DONE >> $HOME/r/log.txt; tail -40 $HOME/r/log.txt
+      - name: result
+        if: always()
+        run: |
+          cd $HOME/r && git init -q && git config user.email r@example.invalid && git config user.name result && git add log.txt && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-win-undo-h3
