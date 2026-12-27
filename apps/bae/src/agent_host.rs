@@ -151,7 +151,8 @@ impl AgentService {
         let analyses = lock(&self.analyses).clone();
         let started = Endpoint::start(0, http::new_token(), move || {
             let mut server = BaeMcpServer::with_host(mailbox.clone(), app_options())
-                .with_audit_log(audit.clone());
+                .with_audit_log(audit.clone())
+                .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage));
             if let Some(analyses) = &analyses {
                 server = server.with_analyses(analyses.clone());
             }

@@ -287,6 +287,7 @@ impl AppModule for McpCliModule {
                 .with_renderer(frames)
                 .with_analyses(Arc::new(tracks))
                 .with_audit_log(Arc::new(audit))
+                .with_footage_reader(Arc::new(bae_ui_motion::import::read_footage))
                 // Autosave failures in the app's words (issue #111).
                 .with_save_error_text(Arc::new(|path, error| {
                     crate::file_error::describe_save_error(path, error)

@@ -423,3 +423,60 @@ fn unsaved_work_is_said() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("is there already"));
 }
+
+/// An agent names a file, and nothing else: it is footage of the size, length and
+/// rate the file has, as a script's `importFile` makes it. Without that it was one
+/// pixel wide.
+#[test]
+fn a_file_that_is_only_named_is_looked_into() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = dir.path().join("Film.bae");
+    let movie = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../crates/bae-media/tests/fixtures/h264-192x128.mp4");
+    let mut mcp = Mcp::start(&["--create".as_ref(), project.as_os_str()]);
+    let size = |mcp: &mut Mcp, item: &Json| {
+        let item = mcp.call("prim_get", json!({"path": item})).unwrap();
+        let attrs = &item["attributes"];
+        [
+            "width",
+            "height",
+            "frame_rate",
+            "duration",
+            "has_audio",
+            "alpha_mode",
+        ]
+        .map(|attr| attrs[attr]["value"].clone())
+    };
+    let script = format!(
+        "app.project.importFile(new ImportOptions({})).primPath",
+        js(&movie)
+    );
+    let by_script = mcp.script(&script)["result"].clone();
+    let by_script = size(&mut mcp, &by_script);
+    assert_eq!(by_script[0]["value"], 192, "{by_script:?}");
+
+    let file = json!({"path": movie});
+    let one = mcp.call("item_import", json!({"files": [file]})).unwrap();
+    assert_eq!(size(&mut mcp, &one["output"]["items"][0]), by_script);
+
+    // In a batch, with a comp made for it.
+    let import = json!({"files": [file], "create_comp": true});
+    let batch = json!({"commands": [{"command": "item.import", "params": import}]});
+    let made = mcp.call("command_batch", batch).unwrap();
+    assert_eq!(size(&mut mcp, &made["output"]["items"][0]), by_script);
+
+    // One that is not there, or is no footage, is an error, and nothing is imported.
+    let count = |mcp: &mut Mcp| mcp.script("app.project.numItems")["result"].clone();
+    let before = count(&mut mcp);
+    let text = dir.path().join("notes.mp4");
+    std::fs::write(&text, "not a movie").unwrap();
+    for path in [dir.path().join("none.mp4"), text] {
+        let files = json!([file, {"path": path}]);
+        let error = mcp
+            .call("item_import", json!({"files": files}))
+            .unwrap_err();
+        assert!(error.contains("cannot import"), "{error}");
+    }
+    assert_eq!(count(&mut mcp), before);
+    mcp.end();
+}
