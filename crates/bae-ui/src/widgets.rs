@@ -969,13 +969,26 @@ pub(crate) fn dropdown_with_source(
     width: f32,
     source: impl Fn(usize) -> Option<&'static str>,
 ) -> Response {
+    let id = |ui: &Ui| ui.id().with(&id_salt);
+    choice_dropdown(ui, &id, selected, items, width, &source)
+}
+
+/// What every [`dropdown`] does: one for them all.
+fn choice_dropdown(
+    ui: &mut Ui,
+    id: &dyn Fn(&Ui) -> Id,
+    selected: &mut usize,
+    items: &[&str],
+    width: f32,
+    source: &dyn Fn(usize) -> Option<&'static str>,
+) -> Response {
     crate::read_only::lockable(ui, |ui| {
         let current = items.get(*selected).copied().unwrap_or("");
         let mut resp = dropdown_field(ui, width, current, current);
         if let Some(class) = source(*selected) {
             crate::a11y::value_source(&resp, class);
         }
-        let id = ui.id().with(id_salt);
+        let id = id(ui);
         let mut picked = None;
         let below = resp.rect.left_bottom();
         egui::Popup::menu(&resp)
@@ -1163,6 +1176,31 @@ pub fn long_dropdown<S: AsRef<str>>(
     width: f32,
     label: &str,
 ) -> Option<usize> {
+    let lines = Lines {
+        count: items.len(),
+        text: &|i| items[i].as_ref().map(AsRef::as_ref),
+        enabled: &enabled,
+    };
+    line_dropdown(ui, id, current, selected, lines, width, label)
+}
+
+/// The lines of a [`long_dropdown`]; one without text is a separator.
+struct Lines<'a> {
+    count: usize,
+    text: &'a dyn Fn(usize) -> Option<&'a str>,
+    enabled: &'a dyn Fn(usize) -> bool,
+}
+
+/// What every [`long_dropdown`] does: one for them all.
+fn line_dropdown(
+    ui: &mut Ui,
+    id: Id,
+    current: &str,
+    selected: Option<usize>,
+    items: Lines<'_>,
+    width: f32,
+    label: &str,
+) -> Option<usize> {
     crate::read_only::lockable(ui, |ui| {
         let resp = dropdown_field(ui, width, current, label);
         let mut picked = None;
@@ -1171,7 +1209,10 @@ pub fn long_dropdown<S: AsRef<str>>(
             .id(id)
             .width(width.max(DROPDOWN_MENU_WIDTH))
             .show(|ui| {
-                let lines = || crate::native_menu::list(items, selected, &enabled);
+                let lines = || {
+                    let texts: Vec<_> = (0..items.count).map(items.text).collect();
+                    crate::native_menu::list(&texts, selected, items.enabled)
+                };
                 match crate::native_menu::instead_of_popup(ui, id, below, lines) {
                     crate::native_menu::Outcome::Draw => {}
                     outcome => {
@@ -1181,21 +1222,21 @@ pub fn long_dropdown<S: AsRef<str>>(
                 }
                 let mut lines = |ui: &mut Ui| {
                     ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                    for (i, item) in items.iter().enumerate() {
-                        let Some(text) = item else {
+                    for i in 0..items.count {
+                        let Some(text) = (items.text)(i) else {
                             ui.separator();
                             continue;
                         };
                         let line = |ui: &mut Ui| match selected {
-                            Some(at) => ui.selectable_label(at == i, text.as_ref()),
-                            None => ui.button(text.as_ref()),
+                            Some(at) => ui.selectable_label(at == i, text),
+                            None => ui.button(text),
                         };
-                        if ui.add_enabled_ui(enabled(i), line).inner.clicked() {
+                        if ui.add_enabled_ui((items.enabled)(i), line).inner.clicked() {
                             picked = Some(i);
                         }
                     }
                 };
-                match items.len() > LONG_MENU {
+                match items.count > LONG_MENU {
                     true => {
                         let room = ui.ctx().content_rect().height() * 0.6;
                         let area = egui::ScrollArea::vertical().max_height(room);
