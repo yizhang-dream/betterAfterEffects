@@ -707,6 +707,83 @@ impl TreeHandler {
         }
     }
 
+    /// BAE patch: puts a deleted node, with all that is in it by now, back into `parent`
+    /// at `index`. A move, as everybody's Loro knows it. See BAE-PATCH.md (11).
+    pub fn bring_back(
+        &self,
+        target: TreeID,
+        parent: TreeParentId,
+        index: usize,
+    ) -> LoroResult<()> {
+        let MaybeDetached::Attached(a) = &self.inner else {
+            return Err(LoroTreeError::TreeNodeNotExist(target).into());
+        };
+        let len = self.children_num(&parent).unwrap_or(0);
+        if index > len {
+            return Err(LoroTreeError::IndexOutOfBound { len, index }.into());
+        }
+        if !self.is_node_deleted(&target)? || parent.is_deleted() {
+            return Err(LoroTreeError::InvalidParent.into());
+        }
+        a.with_txn(|txn| {
+            let inner = self.inner.try_attached_state()?;
+            let back = |txn: &mut Transaction, position: FractionalIndex| {
+                // It and what is in it are there again.
+                let mut hint = smallvec![TreeDiffItem {
+                    target,
+                    action: TreeExternalDiff::Create {
+                        parent,
+                        index,
+                        position: position.clone(),
+                    },
+                }];
+                let mut within = VecDeque::from([target]);
+                while let Some(node) = within.pop_front() {
+                    let parent = TreeParentId::Node(node);
+                    let children = self.children(&parent).unwrap_or_default();
+                    for (index, target) in children.into_iter().enumerate() {
+                        let position = self.get_position_by_tree_id(&target).unwrap_or_default();
+                        let action = TreeExternalDiff::Create {
+                            parent,
+                            index,
+                            position,
+                        };
+                        hint.push(TreeDiffItem { target, action });
+                        within.push_back(target);
+                    }
+                }
+                txn.apply_local_op(
+                    inner.container_idx,
+                    crate::op::RawOpContent::Tree(Arc::new(TreeOp::Move {
+                        target,
+                        parent: parent.tree_id(),
+                        position,
+                    })),
+                    EventHint::Tree(hint),
+                    &inner.doc,
+                )
+            };
+            match self.generate_position_at(&target, &parent, index, FiIfNotConfigured::Throw) {
+                FractionalIndexGenResult::Ok(position) => back(txn, position),
+                FractionalIndexGenResult::Rearrange(ids) => {
+                    for (i, (id, position)) in ids.into_iter().enumerate() {
+                        match i {
+                            0 => back(txn, position)?,
+                            _ => {
+                                let at = index + i;
+                                self.mov_with_position(inner, txn, id, parent, at, position, at)?;
+                            }
+                        }
+                    }
+                    Ok(())
+                }
+                FractionalIndexGenResult::NotConfigured => {
+                    Err(LoroTreeError::FractionalIndexNotEnabled.into())
+                }
+            }
+        })
+    }
+
     pub(crate) fn mov_with_txn(
         &self,
         txn: &mut Transaction,

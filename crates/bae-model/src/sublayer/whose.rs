@@ -130,15 +130,22 @@ pub(crate) struct Whose {
     instead: FxHashMap<Spot, (Old, Option<Write>)>,
     /// What such a write was, once seen: for doing it again.
     held: FxHashMap<Spot, Old>,
+    /// Nodes of an empty `over` that is gone, and the ones about the same prim now.
+    stands: FxHashMap<TreeID, TreeID>,
 }
 
 impl Whose {
+    /// `write` is as good as `old`, here only: nobody else has a step on that.
+    pub fn is_as(&mut self, write: Option<Write>, old: Option<Write>) {
+        if let Some(write) = write.filter(|w| Some(*w) != old) {
+            self.same.insert(write, old);
+        }
+    }
+
     /// `write` is as good as `old`.
     pub fn bring(&mut self, write: Option<Write>, old: Option<Write>) {
-        if let Some(write) = write
-            && Some(write) != old
-        {
-            self.same.insert(write, old);
+        self.is_as(write, old);
+        if let Some(write) = write.filter(|w| Some(*w) != old) {
             self.fresh.insert(write.lamport, old);
         }
     }
@@ -167,6 +174,21 @@ impl Whose {
     pub fn forget(&mut self) {
         self.instead.clear();
         self.held.clear();
+        self.stands.clear();
+    }
+
+    /// `other` is about what the deleted `id` was about.
+    pub fn stand_for(&mut self, id: TreeID, other: TreeID) {
+        self.stands.insert(id, other);
+    }
+
+    pub fn stands_for(&self, id: TreeID) -> Option<TreeID> {
+        self.stands.get(&id).copied()
+    }
+
+    /// Whether `other` stands for a deleted node.
+    pub fn stands(&self, other: TreeID) -> bool {
+        self.stands.values().any(|id| *id == other)
     }
 }
 
@@ -327,6 +349,22 @@ impl Sublayer {
     /// See [`Whose::is_plain`].
     pub(crate) fn nothing_covered(&self) -> bool {
         self.whose.is_plain()
+    }
+
+    /// Who of others than `me` has said something about the attribute since
+    /// `since`.
+    pub(crate) fn others_opinion(
+        &self,
+        path: &PrimPath,
+        attr: &str,
+        me: &AuthorId,
+        since: Lamport,
+    ) -> Option<Option<AuthorId>> {
+        let (path, attr, spec) = (path.clone(), attr.to_owned(), None);
+        let writes = self.writes_of(&Op::SetAttr { path, attr, spec });
+        let mut reader = Reader::new(self);
+        let mut new = writes.into_iter().filter_map(|(_, write)| write);
+        new.find_map(|write| reader.theirs(Some(write).filter(|w| w.lamport > since), me))
     }
 
     /// The last write there is.

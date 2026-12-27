@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attr::AttrSpec;
 use crate::ids::SublayerId;
+use crate::op::Op;
 use crate::path::PrimPath;
 use crate::stage::Stage;
 use crate::sublayer::Sublayer;
@@ -54,6 +55,22 @@ pub fn entries_under(
                 .then(|| (k.to_owned(), path, attr))
         })
         .collect()
+}
+
+/// What makes the entries of `layer` about `from` and below be about `to`: the
+/// prim goes there.
+pub fn moved(layer: &Sublayer, from: &PrimPath, to: &PrimPath) -> Vec<Op> {
+    let mut ops = Vec::new();
+    for prefix in [COVER, KEPT] {
+        for (key, path, attr) in entries_under(layer, prefix, Some(from)) {
+            let path = path.reparent(from, to).expect("below it");
+            let value = layer.meta(&key).map(str::to_owned);
+            let new = self::key(prefix, &path, &attr);
+            ops.push(Op::SetMeta { key: new, value });
+            ops.push(Op::SetMeta { key, value: None });
+        }
+    }
+    ops
 }
 
 /// The opinion `proposal` covers on `path`.`attr`: the strongest one in the

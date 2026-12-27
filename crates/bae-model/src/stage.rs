@@ -67,9 +67,17 @@ struct UndoEntry {
     group: Option<UndoGroup>,
     /// When it was made ([`Stage::clock`]); no other step has the same.
     at: u64,
+    /// Since when all `edits` take back is as they expect, but for what others
+    /// wrote since. 0: some of it was not when it was tried.
+    since: u64,
+    /// The last write of each sublayer then, of a project with several.
+    seen: Seen,
     /// It took back this step of somebody else ([`Stage::undo_step`]).
     of: Option<StepOf>,
 }
+
+/// How far each sublayer was: what was written later is new.
+type Seen = Vec<(SublayerId, loro::Lamport)>;
 
 /// A step of an author.
 #[derive(Clone, Debug)]
@@ -814,7 +822,7 @@ impl Stage {
                 let mut back = std::mem::take(&mut self.step);
                 for (sublayer, edit) in inverse.into_iter().rev() {
                     if let Some(layer) = self.sublayers.get_mut(&sublayer)
-                        && let Ok(reverted) = layer.revert(&edit, None, None)
+                        && let Ok(reverted) = layer.revert(&edit, None, None, None)
                     {
                         back.extend(reverted.changes);
                     }
@@ -889,6 +897,8 @@ impl Stage {
             left: Vec::new(),
             group: None,
             at: self.clock,
+            since: self.clock,
+            seen: self.seen(),
             of: None,
         };
         self.push_step(author, entry, true);
@@ -927,6 +937,8 @@ impl Stage {
         if !(done.back.is_empty() && done.left.is_empty() && rest.is_empty()) {
             let mut entry = UndoEntry {
                 label: label.to_owned(),
+                since: if rest.is_empty() { self.clock } else { 0 },
+                seen: self.seen(),
                 edits: done.back.into_iter().rev().chain(rest).collect(),
                 left: done.left,
                 group: group.map(|(g, _)| g),
@@ -941,6 +953,7 @@ impl Stage {
                 // first, then the earlier ones. The step keeps its name unless
                 // this transaction named it.
                 Some(last) if entry.group.is_some() && last.group == entry.group => {
+                    // (Since its first part; another may have come between.)
                     entry.edits.append(&mut last.edits);
                     last.edits = entry.edits;
                     if group.is_some_and(|(_, named)| named) {
@@ -1041,8 +1054,9 @@ impl Stage {
                     true => EventOrigin::Undo,
                     false => EventOrigin::Redo,
                 };
-                let plain = entry.left.is_empty() && self.nobody_since(author, entry.at);
-                let done = self.revert(author, entry.edits, &entry.left, plain);
+                let plain = entry.left.is_empty() && self.nobody_since(author, entry.since);
+                let seen = (!plain).then_some(&entry.seen);
+                let done = self.revert(author, entry.edits, &entry.left, seen);
                 Some(self.finish(Ending {
                     author,
                     label: &entry.label,
@@ -1083,7 +1097,7 @@ impl Stage {
         let steps = self.undo.get_mut(author)?;
         let at = steps.iter().position(|s| s.at == step)?;
         let entry = steps.remove(at);
-        let done = self.revert(author, entry.edits, &entry.left, false);
+        let done = self.revert(author, entry.edits, &entry.left, Some(&entry.seen));
         let of = StepOf {
             author: author.clone(),
             at: step,
@@ -1102,7 +1116,7 @@ impl Stage {
 
     /// The step `of` that `entry`, a step of `author`, took back is there again.
     fn give_back_step(&mut self, author: &AuthorId, entry: UndoEntry, of: StepOf) -> StageEvent {
-        let mut done = self.revert(&of.author, entry.edits, &entry.left, false);
+        let mut done = self.revert(&of.author, entry.edits, &entry.left, Some(&entry.seen));
         let back = std::mem::take(&mut done.back).into_iter().rev();
         let step = UndoEntry {
             label: entry.label.clone(),
@@ -1110,6 +1124,8 @@ impl Stage {
             left: std::mem::take(&mut done.left),
             group: of.group,
             at: of.at,
+            since: 0,
+            seen: self.seen(),
             of: None,
         };
         let steps = self.undo.entry(of.author.clone()).or_default();
@@ -1136,7 +1152,7 @@ impl Stage {
         event
     }
 
-    /// Whether nobody but `author` has written since the step `at`, nor is
+    /// Whether nobody but `author` has written since `at`, nor is
     /// anything as the last step left it because of somebody.
     fn nobody_since(&self, author: &AuthorId, at: u64) -> bool {
         let others = self
@@ -1153,26 +1169,161 @@ impl Stage {
         self.wrote.insert(None, self.clock);
     }
 
-    /// Applies `edits` of a step of `author`: `plain`, all of them, else those of
-    /// what is still from it. `rest`: what was left the last time.
+    fn seen(&self) -> Seen {
+        if self.stack.len() < 2 {
+            return Vec::new();
+        }
+        let layers = self.sublayers.iter();
+        layers.map(|(id, l)| (id.clone(), l.latest())).collect()
+    }
+
+    /// Whose work, written after `seen`, `edit` of `author` would hide: it puts
+    /// an opinion back into `sublayer`, over that of a weaker one.
+    fn hides(
+        &self,
+        author: &AuthorId,
+        (sublayer, edit): (&SublayerId, &Revert),
+        seen: &Seen,
+    ) -> Option<EditNote> {
+        let (path, attr) = self.sublayers.get(sublayer)?.says_again(edit)?;
+        let at = self.stack.iter().position(|id| id == sublayer)?;
+        let shown = |id: &&SublayerId| self.sublayers[*id].attr(&path, attr).is_some();
+        let shown = self.stack[at + 1..].iter().find(shown)?;
+        let since = seen
+            .iter()
+            .find(|(id, _)| id == shown)
+            .map_or(0, |(_, l)| *l);
+        let by = self.sublayers[shown].others_opinion(&path, attr, author, since)?;
+        let attr = Some(attr.to_owned());
+        Some(EditNote::Left { path, attr, by })
+    }
+
+    /// The prim, in another sublayer, that what `edit` takes away of `sublayer`
+    /// is about: a prim may move while there is nothing about it here.
+    fn about(&self, sublayer: &SublayerId, edit: &Revert) -> Option<(SublayerId, loro::TreeID)> {
+        let path = self.sublayers.get(sublayer)?.node_path(edit.unmakes()?)?;
+        self.made_elsewhere(sublayer, path)
+    }
+
+    fn made_elsewhere(
+        &self,
+        sublayer: &SublayerId,
+        path: &PrimPath,
+    ) -> Option<(SublayerId, loro::TreeID)> {
+        let made = |l: &Sublayer| l.spec(path).is_some_and(|s| s.specifier == Specifier::Def);
+        if made(self.sublayers.get(sublayer)?) {
+            return None;
+        }
+        let other = self.sublayers.iter().find(|(_, l)| made(l))?;
+        Some((other.0.clone(), other.1.node_id(path)?))
+    }
+
+    /// Makes the `over`s in `sublayer` that lead to `path`.
+    fn make_way(&mut self, sublayer: &SublayerId, path: &PrimPath, done: &mut Reverted) {
+        let mut way: Vec<PrimPath> = path.ancestors().filter(|p| !p.is_root()).collect();
+        way.reverse();
+        way.push(path.clone());
+        for path in way.into_iter().filter(|p| !p.is_root()) {
+            let layer = self.sublayers.get_mut(sublayer).expect("in the stack");
+            if layer.has_spec(&path) {
+                continue;
+            }
+            let over = Op::CreatePrim {
+                path,
+                specifier: Specifier::Over,
+                prim_type: None,
+                index: None,
+            };
+            if let Ok((back, changes)) = layer.apply_quietly(&over) {
+                done.changes.extend(changes);
+                done.back.push((sublayer.clone(), back));
+                if !done.touched.contains(sublayer) {
+                    done.touched.push(sublayer.clone());
+                }
+            }
+        }
+    }
+
+    /// The prim at `from` went to `to` in one sublayer: what others say about it,
+    /// written since it was at `from`, goes along, as in the step that moved it.
+    fn go_along(
+        &mut self,
+        except: &[SublayerId],
+        from: &PrimPath,
+        to: &PrimPath,
+        done: &mut Reverted,
+    ) {
+        for id in self.stack.clone() {
+            let layer = self.sublayers.get_mut(&id).expect("in the stack");
+            if except.contains(&id) || !layer.has_spec(from) || layer.has_spec(to) {
+                continue;
+            }
+            if let Some(parent) = to.parent() {
+                self.make_way(&id, &parent, done);
+            }
+            let layer = self.sublayers.get_mut(&id).expect("in the stack");
+            let mut ops = Vec::new();
+            ops.push(Op::MovePrim {
+                from: from.clone(),
+                to: to.clone(),
+                index: None,
+            });
+            if id.is_agent_proposal() {
+                ops.extend(proposal_meta::moved(layer, from, to));
+            }
+            for op in ops {
+                if let Ok((back, changes)) = layer.apply_quietly(&op) {
+                    done.changes.extend(changes);
+                    done.back.push((id.clone(), back));
+                    if !done.touched.contains(&id) {
+                        done.touched.push(id.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Applies `edits` of a step of `author`: all of them, or (`seen`: how far
+    /// all was when it was made) those of what is still from it. `rest`: what was
+    /// left the last time.
     fn revert(
         &mut self,
         author: &AuthorId,
         edits: Vec<(SublayerId, Revert)>,
         rest: &[(SublayerId, Revert)],
-        plain: bool,
+        seen: Option<&Seen>,
     ) -> Reverted {
         let mut done = Reverted::default();
-        let stays = (!plain).then(|| self.stays(&edits, author));
+        let stays = seen.map(|_| self.stays(&edits, author));
+        // Where the step moved each prim itself.
+        let moves = |(id, edit): &(SublayerId, Revert)| Some((edit.moves()?, id.clone()));
+        let moves: Vec<(PrimPath, SublayerId)> = match seen {
+            Some(_) => edits.iter().filter_map(moves).collect(),
+            None => Vec::new(),
+        };
         let none = Stays::default();
         let mut emptied = FxHashMap::<SublayerId, FxHashSet<PrimPath>>::default();
         for (sublayer, edit) in edits {
-            let Some(layer) = self.sublayers.get_mut(&sublayer) else {
+            if !self.sublayers.contains_key(&sublayer) {
                 continue;
-            };
+            }
+            if let Some(note) = seen.and_then(|seen| self.hides(author, (&sublayer, &edit), seen)) {
+                done.notes.push(note);
+                done.left.push((sublayer, edit));
+                continue;
+            }
+            // What it says about a prim goes to where that is by now.
+            let goes = edit.about.as_ref().filter(|_| seen.is_some());
+            let goes =
+                goes.and_then(|(id, node)| self.sublayers.get(id)?.node_path(*node).cloned());
+            if let Some(goes) = goes.as_ref().and_then(PrimPath::parent) {
+                self.make_way(&sublayer, &goes, &mut done);
+            }
+            let about = self.about(&sublayer, &edit);
+            let layer = self.sublayers.get_mut(&sublayer).expect("it is there");
             let emptied = (self.names_apart).then(|| emptied.entry(sublayer.clone()).or_default());
             let stays = stays.as_ref().map(|s| s.get(&sublayer).unwrap_or(&none));
-            let Ok(reverted) = layer.revert(&edit, stays, emptied) else {
+            let Ok(mut reverted) = layer.revert(&edit, stays, emptied, goes.as_ref()) else {
                 done.left.push((sublayer, edit));
                 continue;
             };
@@ -1182,12 +1333,25 @@ impl Stage {
                 }
                 done.left.push((sublayer.clone(), revert));
             }
-            if let Some(back) = reverted.back {
+            if let Some(mut back) = reverted.back.take() {
+                back.about = about;
                 if !done.touched.contains(&sublayer) {
                     done.touched.push(sublayer.clone());
                 }
+                let went = reverted.changes.iter().find_map(|c| match c {
+                    Change::PrimMoved { from, to } if from != to => Some((from, to)),
+                    _ => None,
+                });
+                let went = went.map(|(from, to)| (from.clone(), to.clone()));
                 done.changes.extend(reverted.changes);
                 done.back.push((sublayer, back));
+                if let (Some((from, to)), Some(step)) =
+                    (went, edit.moves().filter(|_| seen.is_some()))
+                {
+                    let with = moves.iter().filter(|(path, _)| *path == step);
+                    let with: Vec<_> = with.map(|(_, id)| id.clone()).collect();
+                    self.go_along(&with, &from, &to, &mut done);
+                }
             }
         }
         for (sublayer, edit) in rest {
@@ -1287,15 +1451,16 @@ impl Stage {
             let layer = &self.sublayers[m.layer];
             let except = moved.get(m.layer).unwrap_or(&none);
             let mut work = layer.others_work(m.node, author, m.since, except, !m.way);
-            let over = (layer.spec(&m.path)).is_some_and(|s| s.specifier == Specifier::Over);
-            for (id, other) in self.sublayers.iter().filter(|_| !over) {
-                let node = other.node_id(&m.path).filter(|_| id != m.layer);
+            // What others say about it, or about a prim in it that is made here.
+            let defined = layer.defined_in(m.node);
+            for (id, other) in self.sublayers.iter().filter(|(id, _)| *id != m.layer) {
                 let except = moved.get(id).unwrap_or(&none);
-                let theirs = |node| other.others_work(node, author, 0, except, false);
-                work = work.or_else(|| theirs(node?));
-                if !m.way {
-                    m.goes_by
-                        .extend(node.into_iter().flat_map(|n| other.refers_to(n)));
+                for node in defined.iter().filter_map(|path| other.node_id(path)) {
+                    let theirs = || other.others_work(node, author, 0, except, false);
+                    work = work.or_else(theirs);
+                    if !m.way {
+                        m.goes_by.extend(other.refers_to(node));
+                    }
                 }
             }
             if !m.way {
@@ -1305,12 +1470,20 @@ impl Stage {
             m.stays = work.map(|by| (by, true)).or(used);
         }
         // What stays needs what it goes by (a layer its solid, its comp). And what
-        // shows somebody's work (the layer of a comp they work in) stays, too.
+        // shows somebody's work (the layer of a comp they work in) stays, too, and
+        // what other sublayers have of the same prim.
         loop {
             let goes_by =
                 |m: &Made<'_>, of: &Made<'_>| m.goes_by.iter().any(|p| of.path.is_prefix_of(p));
             let next = made.iter().enumerate().find_map(|(i, m)| {
-                if m.stays.is_some() || m.way {
+                if m.stays.is_some() {
+                    return None;
+                }
+                let same = |other: &&Made<'_>| other.path == m.path;
+                if let Some(other) = made.iter().filter(same).find(|o| o.stays.is_some()) {
+                    return Some((i, other.stays.clone()?));
+                }
+                if m.way {
                     return None;
                 }
                 let why = made.iter().find_map(|other| match &other.stays {
@@ -2135,12 +2308,17 @@ impl Transaction<'_> {
         {
             self.existed.push(path.clone());
         }
+        let about = match &op {
+            Op::DeletePrim { path } => self.stage.made_elsewhere(sublayer, path),
+            _ => None,
+        };
         let layer = self
             .stage
             .sublayers
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
-        let (revert, changes) = layer.apply_edit(&op, Some(self.author))?;
+        let (mut revert, changes) = layer.apply_edit(&op, Some(self.author))?;
+        revert.about = about;
         self.stage.note_change(&changes);
         let whole = match &op {
             Op::SetValue { path, attr, .. }

@@ -33,8 +33,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use loro::{
-    ExportMode, ID, Lamport, LoroDoc, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId,
-    ValueOrContainer, VersionVector,
+    ContainerTrait as _, ExportMode, ID, Lamport, LoroDoc, LoroMap, LoroTree, LoroValue, TreeID,
+    TreeParentId, ValueOrContainer, VersionVector,
 };
 use loro_internal::loro::{ExportFlushCursor, ExportFlushStep};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -225,6 +225,10 @@ pub(crate) struct Revert {
     marks: Vec<Mark>,
     /// Of a prim it takes away: when that was made (or brought back).
     since: Lamport,
+    /// And whether a prim was made, not only the way to one.
+    made: bool,
+    /// Of an `over` it brings back: the prim that is about, in another sublayer.
+    pub(crate) about: Option<(SublayerId, TreeID)>,
 }
 
 #[derive(Clone, Debug)]
@@ -255,6 +259,8 @@ impl From<Op> for Revert {
             beside: Beside::default(),
             marks: Vec::new(),
             since: 0,
+            made: false,
+            about: None,
         }
     }
 }
@@ -269,6 +275,14 @@ impl Revert {
     /// The prim it is about.
     pub(crate) fn node(&self) -> Option<TreeID> {
         self.node
+    }
+
+    /// Where the step put the prim it moves back or renames back.
+    pub(crate) fn moves(&self) -> Option<PrimPath> {
+        match &self.act {
+            Act::Do(Op::MovePrim { from, .. }) => Some(from.clone()),
+            _ => None,
+        }
     }
 
     /// When the prim it takes away was made.
@@ -1011,7 +1025,7 @@ impl Sublayer {
             }
             if let Some(op) = self.tree.get_last_move_id(&node) {
                 let write = self.last_move(node);
-                self.whose.bring(write, own.write);
+                self.whose.is_as(write, own.write);
                 let again = OwnDelete { op, write, ..own };
                 self.own_deletes.remember(node, again);
             }
@@ -1256,8 +1270,15 @@ impl Sublayer {
             beside,
             marks,
             since,
+            made: self.is_made(node),
+            about: None,
         };
         Ok((revert, changes))
+    }
+
+    fn is_made(&self, id: Option<TreeID>) -> bool {
+        let node = id.and_then(|id| self.nodes.get(&id));
+        node.is_some_and(|node| node.spec.specifier == Specifier::Def)
     }
 
     /// `op` set what was there already, by somebody else: it is `me`'s now.
@@ -1305,14 +1326,27 @@ impl Sublayer {
     /// else `None`: nobody else has edited since, or a step failed): only what is
     /// still from that write. `emptied`: the parents of the prims the step has
     /// taken away so far, while others may be adding to them (else `None`).
+    /// `goes`: where the prim is by now that something about it comes back to.
     pub(crate) fn revert(
         &mut self,
         revert: &Revert,
         stays: Option<&Stays>,
         emptied: Option<&mut FxHashSet<PrimPath>>,
+        goes: Option<&PrimPath>,
     ) -> Result<Reverted> {
+        // (About a prim something else is said by another node now.)
+        let instead = revert.node.and_then(|id| self.whose.stands_for(id));
+        let instead = instead.filter(|id| self.nodes.contains_key(id));
+        let instead = instead.map(|id| Revert {
+            node: Some(id),
+            ..revert.clone()
+        });
+        let revert = instead.as_ref().unwrap_or(revert);
         match &revert.act {
-            Act::Revive { path, index } => self.revive(revert, path, *index, stays.is_some()),
+            Act::Revive { path, index } => {
+                let to = goes.unwrap_or(path);
+                self.revive(revert, (path, to), *index, stays.is_some())
+            }
             Act::Do(Op::DeletePrim { path }) => self.unmake(revert, path, stays, emptied),
             Act::Do(Op::MovePrim { from, to, index }) => {
                 let stay = |stays: &Stays| stays.get(&revert.node?).filter(|s| s.whole).cloned();
@@ -1349,8 +1383,11 @@ impl Sublayer {
         let mut reader = Reader::new(self);
         let (mut parts, mut by) = (Vec::new(), None);
         for mark in &revert.marks {
-            let now = reader.whose(self.last_write(id, attr, mark.part));
-            if now == reader.whose(mark.is) {
+            let write = self.last_write(id, attr, mark.part);
+            let now = reader.whose(write);
+            // (Never said by a node that stands for another.)
+            let silent = write.is_none() && self.whose.stands(id);
+            if now == reader.whose(mark.is) || silent {
                 continue;
             }
             let who = now.and_then(|write| reader.author(write));
@@ -1375,6 +1412,51 @@ impl Sublayer {
             revert.marks.retain(|m| parts.contains(&m.part));
         }
         Left { revert, shown, by }
+    }
+
+    /// [`Self::apply_edit`] of what belongs to an undone step: it is as good as
+    /// what was there before.
+    pub(crate) fn apply_quietly(&mut self, op: &Op) -> Result<(Revert, Vec<Change>)> {
+        let (revert, changes) = self.apply_edit(op, None)?;
+        for mark in revert.marks.iter().filter(|m| m.was.is_some()) {
+            self.whose.bring(mark.is, mark.was);
+        }
+        Ok((revert, changes))
+    }
+
+    /// The attribute `revert` gives an opinion of, when there is none here now.
+    pub(crate) fn says_again<'r>(&self, revert: &'r Revert) -> Option<(PrimPath, &'r str)> {
+        let Act::Do(op) = &revert.act else {
+            return None;
+        };
+        let says = match op {
+            Op::SetValue { value, .. } => value.is_some(),
+            Op::SetExpression { expression, .. } => expression.is_some(),
+            Op::SetKeyframe { .. } => true,
+            Op::SetAttr { spec, .. } => spec.is_some(),
+            _ => false,
+        };
+        let path = revert
+            .node
+            .filter(|_| says)
+            .and_then(|id| self.node_path(id))?;
+        let attr = attr_of(op)?;
+        let silent = self.attr(path, attr).is_none();
+        silent.then(|| (path.clone(), attr))
+    }
+
+    /// The outermost prims made here, `top` or in it.
+    pub(crate) fn defined_in(&self, top: TreeID) -> Vec<PrimPath> {
+        let (mut within, mut found) = (vec![top], Vec::new());
+        while let Some(id) = within.pop() {
+            match self.nodes.get(&id) {
+                Some(node) if node.spec.specifier == Specifier::Def => {
+                    found.push(node.path.clone());
+                }
+                _ => within.extend_from_slice(self.child_ids(TreeParentId::Node(id))),
+            }
+        }
+        found
     }
 
     /// The prim `revert` moves away from where its step put it, if that is
@@ -1549,6 +1631,11 @@ impl Sublayer {
                 return stay(None, None);
             }
         }
+        // What was in it is in its twin ([`Self::join`]); a program that does not
+        // know yet may be putting more into it.
+        if revert.made && spec.says_nothing() {
+            return stay(None, None);
+        }
         if let Some(is) = stays.and_then(|s| s.get(&id)) {
             return stay((!way).then_some((path, None)), is.by.clone());
         }
@@ -1566,7 +1653,7 @@ impl Sublayer {
     fn revive(
         &mut self,
         revert: &Revert,
-        path: &PrimPath,
+        (path, to): (&PrimPath, &PrimPath),
         index: Option<usize>,
         careful: bool,
     ) -> Result<Reverted> {
@@ -1590,11 +1677,23 @@ impl Sublayer {
             }
         }
         let into = revert.parent.and_then(|id| self.node_path(id)).cloned();
-        let into = into.or_else(|| path.parent()).expect("not the root");
+        let into = into.filter(|_| to == path).or_else(|| to.parent());
+        let into = into.expect("not the root");
         let Some(parent) = self.parent_id(&into) else {
             return stay(revert.parent.and_then(|id| self.who_deleted(id)));
         };
-        let is = into.child_unchecked(path.name());
+        let is = into.child_unchecked(to.name());
+        // Something is said about the prim again since: that is where this goes.
+        if let Some(other) = self.by_path.get(&is).copied()
+            && let Ok(meta) = self.tree.get_meta(id)
+            && read_spec(&meta).1.says_nothing()
+        {
+            self.whose.stand_for(id, other);
+            return Ok(Reverted {
+                left: Some(Self::left(revert, None, None, None)),
+                ..Reverted::default()
+            });
+        }
         // (One that went by another name because of a sibling's still does.)
         let taken = self.by_path.contains_key(&is) && !named_apart(path.name(), id);
         let is = match taken {
@@ -1605,10 +1704,17 @@ impl Sublayer {
         let len = self.child_ids(parent).len();
         let at = beside.flatten().or(index).unwrap_or(len).min(len);
         let crowded = self.crowded(parent, at, None);
-        self.tree.mov_to(id, parent, at)?;
+        self.tree.to_handler().bring_back(id, parent, at)?;
         self.uncrowd(crowded);
-        if taken {
-            self.tree.get_meta(id)?.insert(K_NAME, is.name())?;
+        if taken || to.name() != path.name() {
+            let meta = self.tree.get_meta(id)?;
+            let mut marks = Vec::new();
+            marked(&mut marks, &meta, K_NAME, Part::Name, || {
+                Ok(meta.insert(K_NAME, is.name())?)
+            })?;
+            for mark in marks {
+                self.whose.bring(mark.is, mark.was);
+            }
         }
         let was = revert.marks.first().and_then(|m| m.was);
         let write = self.last_move(id);
@@ -1631,6 +1737,8 @@ impl Sublayer {
             beside: Beside::default(),
             marks: Vec::new(),
             since: write.map_or(0, |write| write.lamport),
+            made: self.is_made(Some(id)),
+            about: None,
         };
         Ok(Reverted {
             back: Self::and_back(back, revert.marks.iter().copied()),
@@ -3230,10 +3338,11 @@ mod tests {
         assert_eq!(layer.names("/d"), ["x", "b"]);
         layer.apply(&undo).unwrap();
         layer.assert_order_is_loros();
-        let deleted = layer.apply(&Op::DeletePrim { path: p("/c/a") }).unwrap();
+        let delete = Op::DeletePrim { path: p("/c/a") };
+        let (deleted, _) = layer.apply_edit(&delete, None).unwrap();
         layer.assert_order_is_loros();
         assert!(layer.names("/c/a").is_empty());
-        layer.apply(&deleted.inverse).unwrap();
+        layer.revert(&deleted, None, None, None).unwrap();
         layer.assert_order_is_loros();
         assert_eq!(layer.names("/c/a"), ["inner"]);
         layer.commit("edits");

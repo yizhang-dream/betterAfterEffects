@@ -497,11 +497,15 @@ impl Rng {
 struct Crowd {
     stages: [Stage; 2],
     reg: CommandRegistry,
-    /// Every value and name written is another: who wrote it.
-    writers: HashMap<String, usize>,
+    /// Every value and name written is another: who wrote it, and when.
+    writers: HashMap<String, (usize, usize)>,
+    now: usize,
+    /// When each undid what they can redo: what the others did before that is
+    /// covered again by redo, as it was.
+    undone: [Vec<usize>; 3],
     next: usize,
     /// Who put each prim where, the last one last.
-    places: HashMap<i64, Vec<(usize, Option<i64>)>>,
+    places: HashMap<i64, Vec<(usize, Option<i64>, usize)>>,
 }
 
 const CROWD: [&str; 3] = ["user:a", "user:b", "agent:claude"];
@@ -528,6 +532,8 @@ impl Crowd {
             stages,
             reg: CommandRegistry::with_builtins(),
             writers: HashMap::new(),
+            now: 0,
+            undone: Default::default(),
             next: 0,
             places: HashMap::new(),
         }
@@ -624,7 +630,8 @@ impl Crowd {
                 let name = format!("w{word}");
                 let path = format!("{into}/{name}");
                 let number = json!({"type": "int", "value": word});
-                self.places.insert(word as i64, vec![(who, within)]);
+                self.places
+                    .insert(word as i64, vec![(who, within, self.now)]);
                 let ty = ["Layer", "Folder", "Comp"][rng.below(3)];
                 let make = vec![
                     ("prim.create", json!({"path": path, "prim_type": ty})),
@@ -650,7 +657,10 @@ impl Crowd {
                     return;
                 }
                 let to = format!("{}/{}", into.path, s.path.name());
-                self.places.get_mut(&n).unwrap().push((who, Some(m)));
+                self.places
+                    .get_mut(&n)
+                    .unwrap()
+                    .push((who, Some(m), self.now));
                 let params = json!({"from": s.path, "to": to, "index": rng.below(3)});
                 (vec![("prim.move", params)], String::new())
             }
@@ -668,7 +678,11 @@ impl Crowd {
                 (vec![("attr.set", params)], word.to_string())
             }
         };
-        self.writers.insert(text, who);
+        if std::env::var("APART_SEED").is_ok() {
+            println!("{} does {commands:?}", CROWD[who]);
+        }
+        self.writers.insert(text, (who, self.now));
+        self.undone[who].clear();
         let stage = &mut self.stages[Self::at(who)];
         let own = if who == 2 { proposal() } else { root() };
         stage.set_edit_target(&own).unwrap();
@@ -687,15 +701,18 @@ impl Crowd {
         stage.set_edit_target(&root()).unwrap();
     }
 
-    /// What `who`'s undo or redo took away of the others.
-    fn lost(&mut self, who: usize, before: &BTreeMap<i64, Seen>) -> Vec<String> {
+    /// What `who`'s undo or redo took away of what the others did after `since`.
+    fn lost(&mut self, who: usize, since: usize, before: &BTreeMap<i64, Seen>) -> Vec<String> {
         let after = self.seen();
         let mut lost = Vec::new();
         for (n, was) in before {
             let is = after.get(n);
             for (part, value) in &was.parts {
-                let whose = self.writers[value];
-                if whose != who && is.and_then(|s| s.parts.get(part)) != Some(value) {
+                let (whose, when) = self.writers[value];
+                if whose != who
+                    && when >= since
+                    && is.and_then(|s| s.parts.get(part)) != Some(value)
+                {
                     lost.push(format!("{part} {value} of {}", CROWD[whose]));
                 }
             }
@@ -704,14 +721,14 @@ impl Crowd {
             };
             let places = self.places.get_mut(n).unwrap();
             if is.within != was.within {
-                let whose = places.last().unwrap().0;
-                if whose != who {
+                let (whose, _, when) = *places.last().unwrap();
+                if whose != who && when >= since {
                     lost.push(format!("the place of {} by {}", is.path, CROWD[whose]));
                 }
-                let there = places.iter().rposition(|(_, p)| *p == is.within);
+                let there = places.iter().rposition(|(_, p, _)| *p == is.within);
                 match there {
                     Some(at) => places.truncate(at + 1),
-                    None => places.push((who, is.within)),
+                    None => places.push((who, is.within, self.now)),
                 }
             }
         }
@@ -725,12 +742,17 @@ impl Crowd {
 fn nobodys_undo_takes_away_what_another_did() {
     let mut lost = Vec::new();
     let mut undone = 0;
-    for seed in 1..=60 {
+    let only = std::env::var("APART_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok());
+    let seeds = only.map_or(1..=60, |s: u64| s..=s);
+    for seed in seeds {
         let mut rng = Rng::new(seed);
         let mut crowd = Crowd::new();
         for step in 0..60 {
             let who = rng.below(3);
             let what = rng.below(8);
+            crowd.now = step;
             if what > 2 {
                 crowd.edit(who, &mut rng);
                 crowd.exchange(&format!("seed {seed}, step {step}"));
@@ -744,8 +766,19 @@ fn nobodys_undo_takes_away_what_another_did() {
                 _ => stage.redo(&author),
             };
             undone += usize::from(done.is_some());
+            if std::env::var("APART_SEED").is_ok_and(|s| s == seed.to_string()) {
+                println!("step {step}: {} {what} -> {done:?}", CROWD[who]);
+            }
             crowd.exchange(&format!("seed {seed}, step {step}"));
-            for l in crowd.lost(who, &before) {
+            let since = match (what, done.is_some()) {
+                (_, false) => 0,
+                (0 | 1, _) => {
+                    crowd.undone[who].push(step);
+                    0
+                }
+                _ => crowd.undone[who].pop().expect("undone before"),
+            };
+            for l in crowd.lost(who, since, &before) {
                 lost.push(format!("seed {seed}, step {step}: {} took {l}", CROWD[who]));
             }
         }
