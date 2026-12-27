@@ -1495,7 +1495,8 @@ impl Stage {
                 if m.way {
                     return None;
                 }
-                let why = made.iter().find_map(|other| match &other.stays {
+                let mut things = made.iter().filter(|other| !other.way);
+                let why = things.find_map(|other| match &other.stays {
                     Some((by, _)) if goes_by(other, m) => Some((by.clone(), false)),
                     Some((by, true)) if goes_by(m, other) => Some((by.clone(), true)),
                     _ => None,
