@@ -209,7 +209,7 @@ impl FramePasses {
         }
     }
 
-    fn to_ae_at(&self, gpu: &GpuContext, depth: Depth) -> &wgpu::ComputePipeline {
+    fn pipeline_to_ae(&self, gpu: &GpuContext, depth: Depth) -> &wgpu::ComputePipeline {
         let (index, pixel) = of_depth(depth);
         self.to_ae[index].get_or_init(|| {
             // Any float texture: working formats, 8-bit sources, unfilterable
@@ -227,7 +227,7 @@ impl FramePasses {
         })
     }
 
-    fn from_ae_at(
+    fn pipeline_from_ae(
         &self,
         gpu: &GpuContext,
         depth: Depth,
@@ -254,8 +254,8 @@ impl FramePasses {
 
     /// Those of the depth most projects have, before they are needed.
     pub fn warm_up(&self, gpu: &GpuContext) {
-        self.to_ae_at(gpu, Depth::Eight);
-        self.from_ae_at(gpu, Depth::Eight, wgpu::TextureFormat::Rgba16Float);
+        self.pipeline_to_ae(gpu, Depth::Eight);
+        self.pipeline_from_ae(gpu, Depth::Eight, wgpu::TextureFormat::Rgba16Float);
     }
 
     /// The passes on `gpu`'s device.
@@ -362,7 +362,7 @@ impl FramePasses {
         dst: &wgpu::Buffer,
         offset: u64,
     ) {
-        let pipeline = self.to_ae_at(gpu, depth);
+        let pipeline = self.pipeline_to_ae(gpu, depth);
         let view = src.create_view(&wgpu::TextureViewDescriptor::default());
         let alpha = match alpha {
             ImageAlpha::Premultiplied if hidden => 3,
@@ -405,7 +405,7 @@ impl FramePasses {
         dst: &wgpu::Texture,
         origin: [u32; 2],
     ) {
-        let pipeline = self.from_ae_at(gpu, depth, dst.format());
+        let pipeline = self.pipeline_from_ae(gpu, depth, dst.format());
         let view = dst.create_view(&wgpu::TextureViewDescriptor::default());
         let row_bytes = depth.row_bytes(size[0]) as u64;
         for (y0, n, at, len) in self.bands(offset, row_bytes, size[1]) {
