@@ -1,0 +1,45 @@
+name: tmp draw
+on: { push: { branches: ['tmp/draw-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: 'false' }
+jobs:
+  all:
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-draw-all' }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq pkg-config libasound2-dev libudev-dev libfontconfig1-dev mesa-vulkan-drivers libgtk-3-dev fonts-noto-cjk imagemagick libxkbcommon-dev libwayland-dev >/dev/null
+      - id: first
+        run: |
+          echo IyBPbiBHaXRIdWIncyBMaW51eCB0aGUgd2luZG93IGxpYnJhcnkgbmVlZHMgYSBiYWNrZW5kIG5hbWVkLgpzZWQgLWkgJ3MvZmVhdHVyZXMgPSBcWyJyd2hfMDYiXF0vZmVhdHVyZXMgPSBbInJ3aF8wNiIsICJ4MTEiXS8nIENhcmdvLnRvbWwKc2VkIC1pICdzL2ZlYXR1cmVzID0gXFsid2dwdV9ub19kZWZhdWx0X2ZlYXR1cmVzIlxdL2ZlYXR1cmVzID0gWyJ3Z3B1X25vX2RlZmF1bHRfZmVhdHVyZXMiLCAieDExIl0vJyBjcmF0ZXMvYmFlLXVpL0NhcmdvLnRvbWwKZ3JlcCAtbiAnXndpbml0JyBDYXJnby50b21sOyBncmVwIC1uICdeZWZyYW1lJyBjcmF0ZXMvYmFlLXVpL0NhcmdvLnRvbWwK | base64 -d > x11.sh; bash x11.sh; cargo clippy --no-deps --keep-going -p bae-ui -p bae-ui-panels -p bae-ui-draw -p bae-draw -p bae-interop-ai -p bae-ui-photo -p bae-ui-motion --all-targets -- -D warnings
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo test -p bae-draw
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo test -p bae-ui-draw --lib
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo test -p bae-ui-panels --lib
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo test -p bae-ui --lib -- widgets menu workbench
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo test -p bae-ui-motion --lib -- props dialogs
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo test -p bae-ui-photo --lib -- layers
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          cargo build -p bai
+      - if: ${{ !cancelled() && steps.first.conclusion == 'success' }}
+        run: |
+          echo IyBQYW5lbHMgb2YgQkFJIGRyYXduIHdpdGhvdXQgYSB3aW5kb3c6IG91dC88bmFtZT4ucG5nCnNldCAteDsgbWtkaXIgLXAgb3V0IGFpOyBleHBvcnQgQkFFX0xBTkc9emgtQ04KQkFFX0FJX1dSSVRFX09VVD0kUFdEL2FpIGNhcmdvIHRlc3QgLS1sb2NrZWQgLXEgLXAgYmFlLWludGVyb3AtYWkgLS10ZXN0IGRyYXdpbmcgPiAvZGV2L251bGwgMj4mMSB8fCB0cnVlOyBscyBhaQpvbmUoKSB7IG49JDE7IHBhbmVscz0kMjsgZG9lcz0kMzsgZW52IEJBRV9TTU9LRV9TSVpFPTE1MjB4OTQwICR7cGFuZWxzOitCQUVfU01PS0VfUEFORUxTPSIkcGFuZWxzIn0gQkFFX1NNT0tFX0lOVk9LRT0iJGRvZXMiIEJBRV9TTU9LRV9TQ1JFRU5TSE9UPSRQV0Qvb3V0LyRuLmJtcCB0YXJnZXQvZGVidWcvYmFpIC0taGVhZGxlc3MgLS1zbW9rZS10ZXN0IDIwID4gb3V0LyRuLmxvZyAyPiYxOyBjb252ZXJ0IG91dC8kbi5ibXAgb3V0LyRuLnBuZzsgcm0gLWYgb3V0LyRuLmJtcDsgfQpGPSJkcmF3aW5nLm9wZW57XCJmaWxlXCI6XCIkUFdEL2FpL3N3YXRjaGVzLmFpXCJ9fGRyYXcuc2VsZWN0X2FsbCIKb25lIGNvbG9ycyAiYWkuY29sb3JAMjUweDMwMCxhaS5zd2F0Y2hlc0AyNTB4NDAwLGFpLmdyYWRpZW50QDI1MHg0MjAsYWkudG9vbHNAODZ4NzYwIiAiJEYiCm9uZSBsaXN0cyAiYWkuYXJ0Ym9hcmRzQDI1MHgzNjAsYWkuaW5mb0AzNDB4MTQwLGFpLmRvY3VtZW50X2luZm9AMjUweDM2MCxhaS50cmFuc2Zvcm1AMjUweDQyMCIgIiRGIgpvbmUgd29ya3NwYWNlICIiICIkRnxkcmF3LnJ1bGVycyIKb25lIG5ld19zd2F0Y2ggIiIgIiRGfGFpLm5ld19zd2F0Y2giCm9uZSBzd2F0Y2hfb3B0aW9ucyAiIiAiJEZ8YWkuc3dhdGNoX29wdGlvbnMiCm9uZSBsYXllcnMgImFpLmxheWVyc0AyODB4NTAwLGFpLnN0cm9rZUAyNjB4NDIwLGFpLnRyYW5zcGFyZW5jeUAyNjB4MjYwLGFpLmFwcGVhcmFuY2VAMjYweDMwMCIgIiRGIgpvbmUgdG9vbHMgImFpLnByb3BlcnRpZXNAMjgweDg2MCxhaS5jaGFyYWN0ZXJAMjYweDQyMCxhaS5wYXJhZ3JhcGhAMjYweDM4MCIgIiRGIgpvbmUgdmlld19tZW51ICIiICJkcmF3aW5nLm9wZW57XCJmaWxlXCI6XCIkUFdEL2FpL3N3YXRjaGVzLmFpXCJ9fGRyYXcudmlld19vdXRsaW5lIgo= | base64 -d > looks_ci.sh && bash looks_ci.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with: { name: out, path: out, retention-days: 1, if-no-files-found: ignore }
