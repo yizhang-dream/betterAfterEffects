@@ -5,6 +5,26 @@ use super::*;
 use bae_anim::FrameBlending;
 use switches::SwitchValue;
 
+/// Where names have to end: the values under them start with the switches.
+fn values_x(cols: &Cols) -> f32 {
+    cols.x(Column::Switches) - 4.0
+}
+
+/// A painter for what comes before the values in the row `rect`.
+fn before_values(p: &egui::Painter, cols: &Cols, rect: Rect) -> egui::Painter {
+    let mut column = rect;
+    column.max.x = rect.left() + values_x(cols);
+    widgets::in_column(p, column)
+}
+
+/// Where a row `depth` groups deep starts, no farther in than leaves its stopwatch or arrow and
+/// an ellipsis room before the values.
+fn indent(cols: &Cols, depth: usize) -> f32 {
+    let name = cols.x(Column::Name);
+    let most = (values_x(cols) - 32.0).max(name);
+    (name + depth as f32 * 14.0).min(most)
+}
+
 /// AE's name of a layer switch, for screen readers.
 pub(super) fn switch_name(icon: Icon) -> &'static str {
     match icon {
@@ -758,10 +778,10 @@ impl TimelinePanel {
                     #[cfg(test)]
                     self.last_summary.push((id.clone(), times.to_vec()));
                 }
-                let x = l + cols.x(Column::Name) + row.depth as f32 * 14.0;
+                let x = l + indent(cols, row.depth);
                 let tw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(12.0, 12.0));
                 icons::paint(
-                    ui.painter(),
+                    &before_values(ui.painter(), cols, rect),
                     tw,
                     if *open {
                         Icon::ChevronDown
@@ -978,13 +998,11 @@ impl TimelinePanel {
                         self.rename_group = None;
                     }
                 } else {
-                    ui.painter().text(
-                        pos2(name_x + 2.0, cy),
-                        Align2::LEFT_CENTER,
-                        label,
-                        theme::body(),
-                        color::TEXT,
-                    );
+                    let at = pos2(name_x + 2.0, cy);
+                    let room = l + values_x(cols) - at.x;
+                    let (font, ink) = (theme::body(), color::TEXT);
+                    let p = before_values(ui.painter(), cols, rect);
+                    widgets::clipped_name(&p, at, label, font, ink, room);
                 }
                 // A stroke's Dashes: + and − (AE).
                 if let Some(stroke) = id
@@ -1210,7 +1228,7 @@ impl TimelinePanel {
             }
         }
         // Stopwatch + name.
-        let x = l + cols.x(Column::Name) + row.depth as f32 * 14.0;
+        let x = l + indent(cols, row.depth);
         let sw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(16.0, 16.0));
         let mut on = animated;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(sw).id_salt(id.with("sw")));
@@ -1282,12 +1300,15 @@ impl TimelinePanel {
                 }
             }
         }
-        let name_text = ui.painter().text(
+        // The values keep their place, the name gives way to them (AE).
+        let marks = crate::origin::Marks::of(cx, path, attr);
+        let name_text = widgets::clipped_name(
+            &before_values(ui.painter(), cols, rect),
             pos2(x + 18.0, cy),
-            Align2::LEFT_CENTER,
             label,
             theme::body(),
             name_color,
+            l + values_x(cols) - x - 18.0 - marks.width(),
         );
         // Clicking the name selects the property and its keyframes (AE); Shift or
         // Cmd/Ctrl adds it.
@@ -1305,7 +1326,7 @@ impl TimelinePanel {
         // Marks after the name (after the name's own response, so hovering
         // them shows whose): the source marker when a stronger sublayer
         // decides the value, an editing mark per person changing it now.
-        crate::origin::Marks::of(cx, path, attr).paint_after(
+        marks.paint_after(
             ui,
             name_text.right() + 7.0,
             cy,
@@ -1703,7 +1724,7 @@ impl TimelinePanel {
         let id = ui.id().with(("expr", path.as_str(), attr));
         let field_id = id.with("field");
         if line == 0 {
-            let x = l + cols.x(Column::Name) + depth as f32 * 14.0;
+            let x = l + indent(cols, depth);
             widgets::clipped_text(
                 ui.painter(),
                 pos2(x + 4.0, cy),

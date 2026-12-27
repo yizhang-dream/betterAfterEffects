@@ -1631,6 +1631,12 @@ pub fn timecode(frame: i64, fps: f64) -> String {
     TimeFormat::timecode(fps).format(frame)
 }
 
+/// A painter for the part `column` of a row: what is longer, or further in, ends at the column's
+/// edge and is not over the next one.
+pub fn in_column(p: &egui::Painter, column: Rect) -> egui::Painter {
+    p.with_clip_rect(p.clip_rect().intersect(column))
+}
+
 /// Paint text whose width is clipped with an ellipsis, e.g. column headers.
 pub fn clipped_text(
     p: &egui::Painter,
@@ -1649,9 +1655,64 @@ pub fn clipped_text(
     p.galley(pos - vec2(0.0, galley.size().y / 2.0), galley, color);
 }
 
+/// Paint a name beside its value in no more than `max_w`: what does not fit goes for an
+/// ellipsis, before the number it ends in, if any (AE: "Rectangle Path 1", "Rect…1", "…1").
+/// Where it is.
+pub fn clipped_name(
+    p: &egui::Painter,
+    pos: Pos2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    max_w: f32,
+) -> Rect {
+    let layout = |text: &str| p.layout_no_wrap(text.to_owned(), font.clone(), color);
+    let mut galley = layout(text);
+    if galley.size().x > max_w {
+        galley = layout(&shortened(text, |text| layout(text).size().x <= max_w));
+    }
+    let at = pos - vec2(0.0, galley.size().y / 2.0);
+    let rect = Rect::from_min_size(at, galley.size());
+    p.galley(at, galley, color);
+    rect
+}
+
+/// `text`, which does not fit, as [`clipped_name`] has it.
+fn shortened(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    let words = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number = match words.len() {
+        0 => "",
+        n => &text[n..],
+    };
+    let head = words.trim_end();
+    let ends = head.char_indices().rev().map(|(end, _)| end);
+    ends.map(|end| format!("{}…{number}", head[..end].trim_end()))
+        .chain(["…".to_owned()])
+        .find(|text| fits(text))
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A name gives way to its value from its middle: the number at its end stays longest.
+    #[test]
+    fn names_are_shortened_before_their_number() {
+        let at_most = |n: usize| move |text: &str| text.chars().count() <= n;
+        for (name, room, shown) in [
+            ("Rectangle Path 1", 8, "Rectan…1"),
+            ("Rectangle Path 12", 4, "R…12"),
+            ("矩形路径 1", 2, "…1"),
+            ("矩形路径 1", 1, "…"),
+            ("Opacity", 4, "Opa…"),
+            ("Gradient Fill", 10, "Gradient…"),
+            ("2024", 2, "2…"),
+            ("Size", 0, ""),
+        ] {
+            assert_eq!(shortened(name, at_most(room)), shown, "{name} in {room}");
+        }
+    }
 
     /// AE counts the dividers of its popups: the choice after one keeps its
     /// number, and the divider itself is no choice.
