@@ -35,6 +35,7 @@ mod session;
 pub mod timeargs;
 pub mod tools;
 pub mod track;
+mod unknown;
 mod workspace;
 
 pub use audit::{AuditEntry, AuditLog, AuditOutcome};

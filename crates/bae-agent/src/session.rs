@@ -281,6 +281,14 @@ impl AgentSession {
                             },
                         }
                     })?;
+                let known = crate::unknown::check(schema, &params);
+                known.map_err(|message| TxError {
+                    step: i,
+                    error: CommandError::InvalidParams {
+                        command: cmd.info().id.clone(),
+                        message,
+                    },
+                })?;
                 crate::attrs::check(tx.stage(), &cmd.info().id, &params).map_err(|message| {
                     TxError {
                         step: i,

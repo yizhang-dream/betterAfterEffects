@@ -318,11 +318,13 @@ impl From<Reply> for Done {
 }
 
 fn parse<P: DeserializeOwned>(tool: &ToolEntry, args: &Json) -> Result<P, AgentError> {
+    let schema = Json::Object((*tool.input_schema).clone());
+    crate::unknown::check(&schema, args)
+        .map_err(|e| AgentError::Invalid(format!("{}: {e}", tool.name)))?;
     serde_json::from_value(args.clone()).map_err(|e| {
         AgentError::Invalid(format!(
-            "invalid arguments for {}: {e}. Expected schema: {}",
+            "invalid arguments for {}: {e}. Expected schema: {schema}",
             tool.name,
-            Json::Object((*tool.input_schema).clone())
         ))
     })
 }
