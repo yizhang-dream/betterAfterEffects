@@ -2125,7 +2125,7 @@ impl Transaction<'_> {
     /// there is nothing cannot be said in its own `proposal`, so the weaker
     /// sublayers it may write say nothing about it either.
     fn clear_below(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
-        let below = self.stage.layer_stack().iter();
+        let below = self.stage.shown.iter();
         let below = below.skip_while(|id| *id != proposal).skip(1);
         let below = below.filter(|id| self.has_attr(id, path, attr) && self.may_write(id));
         for id in below.cloned().collect::<Vec<_>>() {
@@ -2143,9 +2143,8 @@ impl Transaction<'_> {
     /// keyframe, the value under an expression) is an edit of all of it: what
     /// `proposal` says takes its place as a whole. So it begins with that.
     fn begin_as_shown(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
-        let stack = self.stage.layer_stack();
-        let at = stack.iter().position(|id| id == proposal);
-        let mut below = stack[at.map_or(stack.len(), |at| at)..].iter();
+        let shown = self.stage.shown.iter();
+        let mut below = shown.skip_while(|id| *id != proposal);
         let says = |id: &SublayerId| self.stage.sublayers.get(id)?.attr(path, attr);
         if says(proposal).is_some() {
             return Ok(());
@@ -2230,8 +2229,10 @@ impl Transaction<'_> {
             .partition(|id| self.stage.is_hidden(id));
         let deciding: Vec<SublayerId> = deciding;
         // What nobody sees now is not to come back over this.
-        for proposal in hidden.iter().filter(|id| self.may_write(id)) {
-            self.take_out(proposal, path, attr)?;
+        for proposal in &hidden {
+            if self.may_write(proposal) {
+                self.take_out(proposal, path, attr)?;
+            }
         }
         let Some(strongest) = deciding.first().cloned() else {
             return Ok(());

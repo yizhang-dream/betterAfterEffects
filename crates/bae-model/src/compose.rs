@@ -296,7 +296,7 @@ impl Stage {
 
     fn composed_children(&self, path: &PrimPath, skip: Option<&SublayerId>) -> Vec<PrimPath> {
         if !self.may_refer() {
-            return self.showned_children(path, skip);
+            return self.stacked_children(path, skip);
         }
         let mut out: Vec<PrimPath> = Vec::new();
         let opinions = self.opinions(path);
