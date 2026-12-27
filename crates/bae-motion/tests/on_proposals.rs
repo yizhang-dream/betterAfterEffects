@@ -505,6 +505,44 @@ fn a_command_does_the_same_on_what_an_agent_proposed() {
     assert_eq!(wrong, 0);
 }
 
+/// An agent in the app writes its own sublayer: what is seen then is what it
+/// would be, had it written the user's, and its undo brings back what was.
+#[test]
+fn an_agents_command_does_the_same_in_its_own_sublayer() {
+    let agent = AuthorId::new("agent:claude").unwrap();
+    // The scene, made by the agent on top of the user's or by the user.
+    let (with, _) = scene(true);
+    let (own, names) = scene(false);
+    let mut wrong = diff("", &own.seen(), &with.seen());
+    for line in &wrong {
+        println!("SCENE {line}");
+    }
+    for (id, p) in commands(&own, &names) {
+        let ((mut apart, _), (mut own, _)) = (scene(false), scene(false));
+        let before = apart.seen();
+        let short: String = p.to_string().chars().take(150).collect();
+        let one = apart.run("agent:claude", &proposal(), id, p.clone());
+        let two = own.run("agent:claude", &root(), id, p.clone());
+        let mut d = match (&one, &two) {
+            (_, Err(_)) => continue,
+            (Err(e), _) => vec![format!("fails: {e}")],
+            _ => diff("", &own.seen(), &apart.seen()),
+        };
+        if apart.seen() != before {
+            apart.stage.undo(&agent).unwrap();
+            d.extend(diff("undone", &before, &apart.seen()));
+        }
+        if !d.is_empty() {
+            println!("DIFFERS {id} {short}");
+            for line in d.iter().take(12) {
+                println!("    {line}");
+            }
+            wrong.push(format!("{id} {short}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} differ", wrong.len());
+}
+
 /// Where `is` is not as it `should` be.
 fn diff(at: &str, should: &Json, is: &Json) -> Vec<String> {
     match (should, is) {

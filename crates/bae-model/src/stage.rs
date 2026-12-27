@@ -2101,7 +2101,61 @@ impl Transaction<'_> {
                 self.record_cover(&target, &path, &attr)?;
             }
         }
-        self.apply_to(&target, op)
+        let part = match &op {
+            Op::SetAttr { .. } => None,
+            op => edited_attr(op).filter(|_| target.is_agent_proposal()),
+        };
+        let Some((path, attr)) = part.map(|(p, a)| (p.clone(), a.to_owned())) else {
+            return self.apply_to(&target, op);
+        };
+        self.begin_as_shown(&target, &path, &attr)?;
+        self.apply_to(&target, op)?;
+        if !self.has_attr(&target, &path, &attr) {
+            self.clear_below(&target, &path, &attr)?;
+        }
+        Ok(())
+    }
+
+    fn has_attr(&self, sublayer: &SublayerId, path: &PrimPath, attr: &str) -> bool {
+        let layer = self.stage.sublayers.get(sublayer);
+        layer.is_some_and(|l| l.attr(path, attr).is_some())
+    }
+
+    /// An agent took away the last of what is said about the attribute: that
+    /// there is nothing cannot be said in its own `proposal`, so the weaker
+    /// sublayers it may write say nothing about it either.
+    fn clear_below(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
+        let below = self.stage.layer_stack().iter();
+        let below = below.skip_while(|id| *id != proposal).skip(1);
+        let below = below.filter(|id| self.has_attr(id, path, attr) && self.may_write(id));
+        for id in below.cloned().collect::<Vec<_>>() {
+            let clear = Op::SetAttr {
+                path: path.clone(),
+                attr: attr.to_owned(),
+                spec: None,
+            };
+            self.apply_to(&id, clear)?;
+        }
+        Ok(())
+    }
+
+    /// An edit of a part of what a weaker sublayer says about the attribute (one
+    /// keyframe, the value under an expression) is an edit of all of it: what
+    /// `proposal` says takes its place as a whole. So it begins with that.
+    fn begin_as_shown(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
+        let stack = self.stage.layer_stack();
+        let at = stack.iter().position(|id| id == proposal);
+        let mut below = stack[at.map_or(stack.len(), |at| at)..].iter();
+        let says = |id: &SublayerId| self.stage.sublayers.get(id)?.attr(path, attr);
+        if says(proposal).is_some() {
+            return Ok(());
+        }
+        let Some(spec) = below.find_map(says).cloned() else {
+            return Ok(());
+        };
+        self.ensure_spec_in(proposal, path)?;
+        let (path, attr, spec) = (path.clone(), attr.to_owned(), Some(spec));
+        self.apply_to(proposal, Op::SetAttr { path, attr, spec })
     }
 
     /// When `proposal` has no opinion on `path`.`attr` yet: the fingerprint
@@ -2234,18 +2288,16 @@ impl Transaction<'_> {
     }
 
     /// Clears `attr` of `path` in the edit target. For a person also what agents
-    /// propose there, when nothing else decides it: turned off, it is off.
+    /// propose there, when nothing else decides it: turned off, it is off. For an
+    /// agent also what the sublayers below its own say, if it may: it cannot
+    /// say in its own that there is nothing.
     pub fn clear_attr(&mut self, path: &PrimPath, attr: &str) -> Result<()> {
-        let has = |tx: &Self, id: &SublayerId| {
-            let layer = tx.stage.sublayers.get(id);
-            layer.is_some_and(|l| l.attr(path, attr).is_some())
-        };
         let mut holders = Vec::new();
         if self.takes_over {
             let above = self.stage.layer_stack().iter();
             holders = above
                 .take_while(|id| **id != self.target)
-                .filter(|id| has(self, id))
+                .filter(|id| self.has_attr(id, path, attr))
                 .cloned()
                 .collect();
             let may = |id: &SublayerId| id.is_agent_proposal() && self.may_write(id);
@@ -2262,7 +2314,10 @@ impl Transaction<'_> {
             });
         }
         let target = self.target.clone();
-        holders.extend(has(self, &target).then_some(target));
+        if target.is_agent_proposal() {
+            self.clear_below(&target, path, attr)?;
+        }
+        holders.extend(self.has_attr(&target, path, attr).then_some(target));
         for id in &holders {
             let (path, attr) = (path.clone(), attr.to_owned());
             let spec = None;
