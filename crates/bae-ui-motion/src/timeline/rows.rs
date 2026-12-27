@@ -10,6 +10,13 @@ fn values_x(cols: &Cols) -> f32 {
     cols.x(Column::Switches) - 4.0
 }
 
+/// A painter for what comes before the values in the row `rect`.
+fn before_values(p: &egui::Painter, cols: &Cols, rect: Rect) -> egui::Painter {
+    let mut column = rect;
+    column.max.x = rect.left() + values_x(cols);
+    widgets::in_column(p, column)
+}
+
 /// Where a row `depth` groups deep starts, no farther in than leaves its stopwatch or arrow and
 /// an ellipsis room before the values.
 fn indent(cols: &Cols, depth: usize) -> f32 {
@@ -774,7 +781,7 @@ impl TimelinePanel {
                 let x = l + indent(cols, row.depth);
                 let tw = Rect::from_center_size(pos2(x + 6.0, cy), vec2(12.0, 12.0));
                 icons::paint(
-                    ui.painter(),
+                    &before_values(ui.painter(), cols, rect),
                     tw,
                     if *open {
                         Icon::ChevronDown
@@ -994,7 +1001,8 @@ impl TimelinePanel {
                     let at = pos2(name_x + 2.0, cy);
                     let room = l + values_x(cols) - at.x;
                     let (font, ink) = (theme::body(), color::TEXT);
-                    widgets::clipped_name(ui.painter(), at, label, font, ink, room);
+                    let p = before_values(ui.painter(), cols, rect);
+                    widgets::clipped_name(&p, at, label, font, ink, room);
                 }
                 // A stroke's Dashes: + and − (AE).
                 if let Some(stroke) = id
@@ -1295,7 +1303,7 @@ impl TimelinePanel {
         // The values keep their place, the name gives way to them (AE).
         let marks = crate::origin::Marks::of(cx, path, attr);
         let name_text = widgets::clipped_name(
-            ui.painter(),
+            &before_values(ui.painter(), cols, rect),
             pos2(x + 18.0, cy),
             label,
             theme::body(),
