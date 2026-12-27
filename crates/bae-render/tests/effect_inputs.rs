@@ -478,6 +478,36 @@ fn a_layer_is_read_outside_its_time() {
     assert_eq!(read, [[255, 0, 0, 255]; 2]);
 }
 
+/// [`Later`], noting the times it is asked for.
+#[derive(Default)]
+struct Noted(Vec<Time>);
+
+impl CompFrames for Noted {
+    fn comp_at(&mut self, comp: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        self.0.push(time);
+        Later.comp_at(comp, time)
+    }
+}
+
+/// However many effects of a frame read another time, the comp is evaluated there once.
+#[test]
+fn another_time_is_evaluated_once_a_frame() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read("a", 0, 1.0, false));
+    comp.layers[0].effects = (0..12)
+        .map(|i| RenderEffect {
+            path: p(&format!("/comps/main/layers/b/effects/read{i}")),
+            ..read("a", i % 3, 1.0 + (i / 6) as f64, false)
+        })
+        .collect();
+    let mut frames = Noted::default();
+    let [l, _] = pixel(&mut r, &comp, Some(&mut frames));
+    assert_eq!(l, [0, 255, 0, 255]);
+    let seconds: Vec<f64> = frames.0.iter().map(|t| t.as_seconds()).collect();
+    assert_eq!(seconds, [1.0, 2.0]);
+}
+
 #[test]
 fn other_frames_come_from_the_frame_source() {
     let Some(gpu) = gpu() else { return };

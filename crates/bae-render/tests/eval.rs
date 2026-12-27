@@ -386,6 +386,31 @@ fn only_the_layer_that_goes_on_is_converted() {
     assert_eq!(there.collect::<Vec<_>>(), [false, true, true, true]);
 }
 
+/// Before its effects an adjustment layer is what is below it: that is converted with it.
+#[test]
+fn what_is_below_an_adjustment_layer_goes_on_with_it() {
+    let mut b = SceneBuilder::new();
+    let long = Time::from_flicks(4 * S);
+    let comp = b.comp("main", 400, 300, FrameRate::FPS_30, long).unwrap();
+    let mut layers = Vec::new();
+    for name in ["a", "b", "c", "d"] {
+        let at = [0.0, 0.0];
+        let layer = b.solid_layer(&comp, name, [1.0; 4], [20, 20], at).unwrap();
+        layers.push(layer);
+    }
+    let own = &layers[1];
+    b.set(own, "adjustment_layer", Value::Bool(true)).unwrap();
+    let mut eval = AnimEvaluator::new(None);
+    let stage = b.into_stage();
+    let beyond = eval.evaluate_beyond(&stage, &comp, t(1.0), own).unwrap();
+    let place = beyond.layers.iter().position(|l| l.path == *own).unwrap();
+    assert!(beyond.layers[place].adjustment && (1..3).contains(&place));
+    for (i, layer) in beyond.layers.iter().enumerate() {
+        let drawn = !matches!(layer.content, LayerContent::None);
+        assert_eq!((layer.active, drawn), (i >= place, i >= place), "layer {i}");
+    }
+}
+
 /// How long it takes in a comp of 1000 layers: `cargo test --release -p bae-render --test eval
 /// beyond_costs -- --ignored --nocapture`.
 #[test]
