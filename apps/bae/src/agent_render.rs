@@ -71,6 +71,12 @@ impl GpuFrames {
         frames
     }
 
+    /// On `gpu`, for tests.
+    #[cfg(test)]
+    pub fn on(app: &bae_app::App, gpu: Arc<GpuContext>) -> Self {
+        Self::new(app, Gpu::App(Some(gpu)), None)
+    }
+
     /// `project` is the open one, or in another place.
     pub fn set_project(&self, project: &bae_model::Project) {
         let assets = bae_render::AssetFiles::for_project(project)

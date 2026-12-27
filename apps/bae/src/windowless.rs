@@ -59,6 +59,8 @@ pub fn open(path: &Path) -> anyhow::Result<Opened> {
     // A history that does not read is left to who uses it, who says so and keeps it.
     let mut history = bae_agent::load_named_versions(&project).ok();
     crate::collab::read_shared(path, &mut project.stage, history.as_mut())?;
+    // What two of them made at once and nobody put together yet would be missing.
+    project.stage.join_left_twins();
     Ok(Opened {
         project,
         history,

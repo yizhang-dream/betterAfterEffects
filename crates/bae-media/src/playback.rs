@@ -1,6 +1,8 @@
 //! Native preview and CTI scrubbing. One producer fills an SPSC ring. The device
 //! callback copies those samples and publishes the DAC clock without taking locks.
 mod clock;
+#[cfg(test)]
+mod measure;
 mod producer;
 
 use crate::audio::sample_to_time;
@@ -256,13 +258,7 @@ impl AudioOutput {
             frames = requested_frames.clamp(min, max);
             stream_config.buffer_size = cpal::BufferSize::Fixed(frames);
         }
-        // The ring only feeds the device buffer: no latency of its own.
-        let (writer, reader) = RingBuffer::new(
-            (frames as usize)
-                .div_ceil(BLOCK_FRAMES)
-                .saturating_mul(2)
-                .max(4),
-        );
+        let (writer, reader) = RingBuffer::new(queued(frames, rate));
         let monitor = Arc::new(Monitor {
             gain: AtomicU32::new(1.0_f32.to_bits()),
             ..Monitor::default()
@@ -436,6 +432,17 @@ impl AudioOutput {
         self.monitor.epoch.fetch_add(1, Ordering::AcqRel);
         let _ = self.commands.send(producer::Command::Stop);
     }
+}
+
+/// How much sound waits for the device, in milliseconds: what the thread that mixes
+/// can be held up by without anybody hearing it. A seek, and a stop, pass over it.
+const QUEUED_MS: u64 = 250;
+
+/// How many blocks wait for a device that takes `frames` at once.
+fn queued(frames: u32, rate: u32) -> usize {
+    let blocks = |frames: u64| frames.div_ceil(BLOCK_FRAMES as u64) as usize;
+    let spare = u64::from(rate) * QUEUED_MS / 1000;
+    (blocks(u64::from(frames)) * 2).max(blocks(spare))
 }
 
 /// The buffer the device picks on its own (a silent probe stream).

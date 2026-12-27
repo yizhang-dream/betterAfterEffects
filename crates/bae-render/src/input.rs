@@ -400,6 +400,9 @@ pub struct RenderLayer {
     pub masks: Vec<RenderMask>,
     /// Effects in stack order (applied through the effect registry).
     pub effects: Vec<RenderEffect>,
+    /// It has effects, all switched off by its Effects switch: [`Self::effects`] is empty.
+    /// (A collapsed pre-comp with an effect is drawn on its own whether that is on or not.)
+    pub effects_off: bool,
     /// The masks effects are limited to (Compositing Options > Masks), by
     /// effect prim: an effect's result shows inside its mask, the layer as it
     /// was before the effect outside. In [`Self::masks`] these masks have
@@ -593,6 +596,7 @@ impl RenderLayer {
             adjustment: false,
             masks: Vec::new(),
             effects: Vec::new(),
+            effects_off: false,
             effect_masks: Vec::new(),
             layer_styles: None,
             matrix_3d: None,
