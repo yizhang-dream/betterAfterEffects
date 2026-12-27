@@ -1,0 +1,20 @@
+name: tmp aex
+on: { push: { branches: ['tmp/aex-plug'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_TEST_DEBUG: line-tables-only, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-aex-ubuntu }
+      - run: 'sudo apt-get update -q && sudo apt-get install -yq libasound2-dev libudev-dev pkg-config libwayland-dev libxkbcommon-dev libfontconfig1-dev libfreetype-dev fonts-liberation >/dev/null'
+      - run: 'set -o pipefail; cargo test --locked -p bae-script 2>&1 | grep -vE "\.\.\. ok|^$|running 0|Running" | tail -30'
+      - if: '!cancelled()'
+        run: 'set -o pipefail; cargo test --locked -p bae-render --lib model:: 2>&1 | tail -30; cargo test --locked -p bae-effects --lib particles::patterns 2>&1 | tail -30; cargo test --locked -p bae-text --lib outline 2>&1 | tail -12'
+      - if: '!cancelled()'
+        run: 'set -o pipefail; cargo clippy --locked --no-deps -p bae-script -p bae-ui-motion -p bae-motion -p bae-render -p bae-text -p bae-effects --all-targets -- -D warnings 2>&1 | tail -60'
