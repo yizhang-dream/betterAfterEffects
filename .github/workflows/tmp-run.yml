@@ -1,0 +1,62 @@
+name: tmp mac update window
+on: { push: { branches: ['tmp/hl-macfast'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16' }
+jobs:
+  window:
+    runs-on: macos-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - name: The updater's own tests, with real disk images
+        env: { CARGO_PROFILE_DEV_DEBUG: 'false' }
+        run: cargo test --no-fail-fast -p bae-update -p bae-delta -p xtask --features bae-delta/make
+      - name: A key for this test
+        run: |
+          printf '07%.0s' $(seq 32) > key && chmod 600 key
+          cargo build -q -p xtask && rm -f xt && cp target/debug/xtask xt
+          k=$(./xt update-key --key key); [ ${#k} = 64 ] || { echo "no key: $k"; exit 1; }
+          echo "BAE_UPDATE_KEY=$k" >> "$GITHUB_ENV"
+          echo "BAE_UPDATE_RELEASES=http://127.0.0.1:8123/releases" >> "$GITHUB_ENV"
+      - name: Two versions and a broken one
+        run: |
+          pack() { # <version>
+            python3 -c "import re,sys; s=open('Cargo.toml').read(); open('Cargo.toml','w').write(re.sub(r'(?m)^version = \".*\"', 'version = \"'+sys.argv[1]+'\"', s, count=1))" "$1"
+            grep -q "^version = \"$1\"" Cargo.toml
+            cargo metadata --format-version 1 > /dev/null
+            cargo build --release -p bae -p bae-aex-runner
+            ./xt dist --no-build
+          }
+          pack 0.9.0; mkdir old earlier && ditto target/dist/BAE-0.9.0-*-macos/BAE.app old/BAE.app; cp target/dist/BAE-0.9.0-*.dmg earlier/
+          pack 0.9.1; cp target/dist/BAE-0.9.1-*.dmg .
+          # The broken one, 0.9.2: that one with a program that says its version and otherwise ends.
+          cargo build --release -p bae-update --bin update-probe
+          mkdir broken && ditto target/dist/BAE-0.9.1-*-macos/BAE.app broken/BAE.app; app=broken/BAE.app
+          plutil -replace CFBundleShortVersionString -string 0.9.2 "$app/Contents/Info.plist"
+          cp target/release/update-probe "$app/Contents/MacOS/bae"
+          printf 0.9.2 > "$app/Contents/Resources/version.txt"; printf crash > "$app/Contents/Resources/behave.txt"
+          ls "$app/Contents/MacOS" "$app/Contents/Resources"
+          codesign --force --deep -s - "$app"
+          one=$(basename target/dist/BAE-0.9.1-*.dmg)
+          hdiutil create -quiet -volname BAE -srcfolder broken -format UDZO "${one/0.9.1/0.9.2}"
+          ./xt sign --key key BAE-0.9.1-*.dmg --from earlier; ./xt sign --key key BAE-0.9.2-*.dmg
+          ls -la *.dmg*; rm -rf target
+      - run: tar -cf made.tar old BAE-0.9.*
+      - uses: actions/upload-artifact@v4
+        with: { name: update-packages-mac, path: made.tar, retention-days: 5 }
+      - name: In the window
+        run: |
+          python3 -c "import gzip;open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+          python3 tools/mac/update_itself.py old/BAE.app BAE-0.9.1-*.dmg BAE-0.9.2-*.dmg out eyes.aep
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-window-mac
+          path: |
+            out/*.png
+            out/*.txt
+            out/*.log
+            out/home/logs/**
+          if-no-files-found: warn
+          retention-days: 14
