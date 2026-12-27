@@ -23,6 +23,7 @@ mod paint;
 mod same;
 mod save;
 mod selected;
+mod shell_part;
 mod state;
 mod swatches;
 #[cfg(test)]
@@ -76,6 +77,10 @@ impl AppModule for DrawUiModule {
         if let Err(error) = app.register_arc::<dyn bae_ui::dialog::DialogHost>("draw.save", saving)
         {
             debug_assert!(false, "save: {error}");
+        }
+        let part = Arc::new(shell_part::DrawPart);
+        if let Err(error) = app.register_arc::<dyn bae_ui::shell_part::ShellPart>(WORKSPACE, part) {
+            debug_assert!(false, "shell: {error}");
         }
         if let Err(error) = app.register_arc::<dyn ActionHandler>(WORKSPACE, Arc::new(Views)) {
             debug_assert!(false, "actions: {error}");
@@ -208,7 +213,7 @@ impl ActionHandler for Views {
 
     fn handle(&self, action: &Invocation, cx: &mut PanelContext<'_>) -> bool {
         if action.id == open::OPEN {
-            open::ask(cx.resources);
+            open::act(cx.resources, &action.params);
         } else if action.id == canvas::REOPEN {
             state::of(cx.resources).lock().reopen(cx.stage);
         } else if action.id == save::SAVE {
@@ -250,6 +255,7 @@ fn workspace() -> WorkspacePreset {
     )
     .order(0)
     .craft(WORKSPACE)
+    .beside(PROPERTIES)
 }
 
 fn keymap() -> Keymap {
