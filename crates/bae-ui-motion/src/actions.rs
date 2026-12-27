@@ -2129,7 +2129,6 @@ fn transform_edits(
     out
 }
 
-/// Handle a motion action. Returns `false` for ids it does not know.
 /// Help ▸ System Compatibility Report…: AE's report (no known conflicts) and
 /// the system components BAE runs on.
 fn system_report(cx: &PanelContext<'_>) {
@@ -2389,13 +2388,33 @@ fn toggle_casts_shadows(cx: &mut PanelContext<'_>, session: &SharedSession) {
     cx.invoke_with("attr.set_many", json!({ "edits": edits }));
 }
 
-/// Layer ▸ Create ▸ Create 3D Layer Instance: AE's script alerts, else an
-/// instance solid on top for each selected 3D layer.
-/// Where Help ▸ Provide Feedback… goes: a new issue on the project's tracker.
-pub(crate) const FEEDBACK_URL: &str = "https://github.com/FELIXDAD/betterAfterEffects/issues/new";
+/// Help ▸ Report a Problem… and Provide Feedback…, and the button in Preferences ▸ About: a
+/// new issue on the web that begins with BAE's version, the system and the graphics card, and
+/// asks for the rest. Nothing else of the computer or the project is in it.
+pub fn problem_report(resources: &bae_app::Resources) -> String {
+    let gpu = resources.get::<std::sync::Arc<bae_gpu::GpuContext>>();
+    let gpu = gpu.map_or("—", |gpu| gpu.adapter_info().name.as_str());
+    let text = bae_ui::tr(PROBLEM_REPORT)
+        .replace("{version}", &bae_platform::version_details())
+        .replace("{system}", &bae_platform::system::name())
+        .replace("{gpu}", gpu);
+    bae_platform::links::new_issue(&text)
+}
 
-/// Help menu docs on GitHub (`blob/dev/docs/…`), same pattern as Provide Feedback…
-pub(crate) const DOCS_URL: &str = "https://github.com/FELIXDAD/betterAfterEffects/blob/dev/docs/";
+const PROBLEM_REPORT: &str = "**BAE**: {version}
+**System**: {system}
+**Graphics card**: {gpu}
+
+**What to do for it to happen**
+
+
+**What should happen**
+
+
+**Drop the log and screenshots here**
+(Preferences ▸ About ▸ Open Log Folder: the newest file. A log has paths of folders in it; have a look first if you mind.)
+
+";
 
 /// Help ▸ … items that open a `docs/` page in the system browser.
 pub(crate) const HELP_DOC_PAGES: &[(&str, &str)] = &[
@@ -2409,7 +2428,7 @@ pub(crate) const HELP_DOC_PAGES: &[(&str, &str)] = &[
 ];
 
 fn open_docs_page(path: &str) {
-    let url = format!("{DOCS_URL}{path}");
+    let url = bae_platform::links::docs(path);
     bae_platform::open(std::path::Path::new(&url));
 }
 
@@ -2434,6 +2453,8 @@ pub(crate) fn replace_layer_sources(
     }
 }
 
+/// Layer ▸ Create ▸ Create 3D Layer Instance: AE's script alerts, else an
+/// instance solid on top for each selected 3D layer.
 fn layer_instance(cx: &mut PanelContext<'_>, session: &SharedSession) {
     use bae_ui::tr;
     let (comp, selected) = {
@@ -2942,6 +2963,7 @@ fn go_to(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) {
     cx.open_panel("timeline");
 }
 
+/// Handle a motion action. Returns `false` for ids it does not know.
 pub(crate) fn handle(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedSession) -> bool {
     let id = inv.id.as_str();
     if id == ids::PASTE {
@@ -3349,7 +3371,8 @@ pub(crate) fn act(inv: &Invocation, cx: &mut PanelContext<'_>, session: &SharedS
             return true;
         }
         ids::FEEDBACK => {
-            bae_platform::open(std::path::Path::new(FEEDBACK_URL));
+            let report = problem_report(cx.resources);
+            bae_platform::open(std::path::Path::new(&report));
             return true;
         }
         ids::IN_APP_TUTORIALS
@@ -6005,6 +6028,24 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Show Flowchart for Project", "显示项目的流程图"),
     ("Keyboard Shortcuts...", "键盘快捷键..."),
     ("Provide Feedback...", "提供反馈..."),
+    ("Report a Problem...", "报告问题..."),
+    (
+        PROBLEM_REPORT,
+        "**BAE**：{version}
+**系统**：{system}
+**显卡**：{gpu}
+
+**怎么做会出问题**
+
+
+**应该是什么样**
+
+
+**日志和截图拖到这里**
+（首选项 ▸ 关于 ▸ 打开日志文件夹，拖最新的那个。日志里有文件夹的路径，介意的话先看一眼。）
+
+",
+    ),
     ("BAE In-App Tutorials...", "BAE 应用内教程..."),
     ("BAE Online Tutorials...", "BAE 在线教程..."),
     ("Scripting Help...", "脚本帮助..."),

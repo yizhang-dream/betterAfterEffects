@@ -84,6 +84,7 @@ bae-media = { path = "crates/bae-media" }
 bae-sync = { path = "crates/bae-sync" }
 bae-ui-collab = { path = "crates/bae-ui-collab" }
 bae-render = { path = "crates/bae-render", default-features = false }
+bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
 bae-color = { path = "crates/bae-color" }
 bae-plugin = { path = "crates/bae-plugin" }
@@ -239,6 +240,8 @@ ruzstd = { version = "0.9.1", default-features = false, features = ["std"] }
 # The zlib-rs backend zip already uses (bae-interop-ai: PDF streams); no new code.
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 blake3 = "1.8.7"
+# Signatures of the packages BAE updates itself with (bae-update; xtask signs).
+ed25519-compact = { version = "2.8.0", default-features = false, features = ["opt_size"] }
 # WGSL front end and validator for declarative plugin shaders: the exact naga that
 # wgpu 30.0.2 already links (only `wgsl-in`, which wgpu enables), so no new code.
 naga = { version = "30.0.2", default-features = false, features = ["wgsl-in"] }
@@ -363,6 +366,8 @@ opt-level = "s"
 [profile.release.package.bae-effects]
 opt-level = "s"
 [profile.release.package.bae-platform]
+opt-level = "s"
+[profile.release.package.bae-update]
 opt-level = "s"
 # Preferences: schema, validation and storage, read once per change.
 [profile.release.package.bae-prefs]
