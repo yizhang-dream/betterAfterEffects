@@ -955,6 +955,118 @@ mod tests {
         }
     }
 
+    /// What a 4K window costs in 16-bit floats, which BAE asks for wherever it can have
+    /// them, and in 8 bits: a viewer's picture in the middle and a panel at each side.
+    /// `cargo test --release -p bae --bins -- --ignored --nocapture a_float_window`
+    #[test]
+    #[ignore = "a measurement"]
+    fn a_float_window_costs() {
+        const SIZE: [u32; 2] = [3840, 2160];
+        let gpu = bae_gpu::testing::shared_context().expect("a GPU");
+        let texture = |format, usage| {
+            gpu.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("cost"),
+                size: wgpu::Extent3d {
+                    width: SIZE[0],
+                    height: SIZE[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let float = wgpu::TextureFormat::Rgba16Float;
+        let eight = wgpu::TextureFormat::Bgra8Unorm;
+        let linear = wgpu::SurfaceColorSpace::ExtendedSrgbLinear;
+        let shown = wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let about = gpu.adapter_info();
+        println!("{} ({:?})", about.name, about.backend);
+        for _ in 0..2 {
+            for (name, format, space) in [
+                ("16-bit", float, linear),
+                ("8-bit", eight, wgpu::SurfaceColorSpace::Auto),
+            ] {
+                let mut renderer = UiRenderer::new(&gpu, eight);
+                renderer.set_output(&gpu, format, space);
+                let target = texture(format, wgpu::TextureUsages::RENDER_ATTACHMENT);
+                let target = target.create_view(&Default::default());
+                // (The viewers' pictures are in floats where the window is.)
+                let registry = ViewportTextureRegistry::new();
+                let id = registry.create("cost");
+                let picture = texture(format, shown).create_view(&Default::default());
+                let filter = wgpu::FilterMode::Linear;
+                registry
+                    .publish_view(id, picture, SIZE, format, filter)
+                    .unwrap();
+                renderer.sync_viewports(&gpu, &registry);
+                let handle = registry.snapshot()[0].display_handle.expect("registered");
+                let handle = egui::TextureId::User(handle);
+                let ctx = egui::Context::default();
+                let input = || egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(SIZE[0] as f32, SIZE[1] as f32),
+                    )),
+                    ..Default::default()
+                };
+                let mut times = Vec::new();
+                for frame in 0..90 {
+                    let out = ctx.run_ui(input(), |ui| {
+                        let p = ui.ctx().layer_painter(egui::LayerId::background());
+                        let part = |x0: f32, x1: f32| {
+                            egui::Rect::from_min_max(egui::pos2(x0, 0.0), egui::pos2(x1, 2160.0))
+                        };
+                        let all = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
+                        p.image(handle, part(960.0, 2880.0), all, egui::Color32::WHITE);
+                        for (x, i) in [(0.0, 0..100), (2880.0, 0..100)] {
+                            p.rect_filled(part(x, x + 960.0), 0.0, egui::Color32::from_gray(38));
+                            for i in i {
+                                let at = egui::pos2(x + 20.0, i as f32 * 21.0);
+                                let font = egui::FontId::proportional(16.0);
+                                let white = egui::Color32::from_gray(200);
+                                let text = "Transform  Position  960.0, 540.0  Scale  100.0 %";
+                                p.text(at, egui::Align2::LEFT_TOP, text, font, white);
+                            }
+                        }
+                    });
+                    let start = std::time::Instant::now();
+                    renderer.render(
+                        &gpu,
+                        &ctx,
+                        UiOutput {
+                            shapes: out.shapes,
+                            textures_delta: out.textures_delta,
+                            pixels_per_point: 1.0,
+                        },
+                        &target,
+                        SIZE,
+                        egui::Color32::from_gray(30),
+                    );
+                    gpu.wait_idle().unwrap();
+                    if frame >= 30 {
+                        times.push(start.elapsed().as_secs_f64() * 1000.0);
+                    }
+                }
+                times.sort_by(f64::total_cmp);
+                let of = |at: f64| times[(times.len() as f64 * at) as usize];
+                let bytes =
+                    u64::from(SIZE[0] * SIZE[1]) * u64::from(format.block_copy_size(None).unwrap());
+                // (With the 8-bit texture the UI is drawn into first.)
+                let ui = if format == float { bytes / 2 } else { 0 };
+                println!(
+                    "{name}: {:.3} ms (the middle of 60 frames; a tenth took over {:.3}), {:.0} MB in three images",
+                    of(0.5),
+                    of(0.9),
+                    (3 * bytes + ui) as f64 / 1e6,
+                );
+            }
+        }
+    }
+
     /// HDR output drawing windows of two sizes in turn (the main window and
     /// a floating panel window): one UI texture each, kept, not made again
     /// every frame; still grey in both.
