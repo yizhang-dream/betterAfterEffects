@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-use bae_gpu::GpuContext;
 use bae_gpu::surface::{SurfaceColorPreference, SurfaceOptions, WindowSurface};
+use bae_gpu::{GpuContext, wgpu};
 use egui::{ViewportBuilder, ViewportId, ViewportInfo};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::{Window, WindowId};
@@ -392,6 +392,30 @@ impl Floats {
             f.surface.set_color(color);
             f.window.request_redraw();
         }
+    }
+
+    /// The white and the format of each follow the display it is on; whether any changed,
+    /// and when to look again.
+    pub fn look_at_displays(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (bool, Option<std::time::Instant>) {
+        let (mut changed, mut next) = (false, None);
+        for f in self.windows.values_mut() {
+            if f.surface.look_at_display(now) {
+                f.window.request_redraw();
+                changed = true;
+            }
+            next = f.surface.look_again_at().into_iter().chain(next).min();
+        }
+        (changed, next)
+    }
+
+    /// The format and colour space each is drawn in.
+    pub fn outputs(
+        &self,
+    ) -> impl Iterator<Item = (wgpu::TextureFormat, wgpu::SurfaceColorSpace)> + '_ {
+        (self.windows.values()).map(|f| (f.surface.format(), f.surface.color_space()))
     }
 
     pub fn window(&self, id: ViewportId) -> Option<&Arc<Window>> {
