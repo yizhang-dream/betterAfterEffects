@@ -117,7 +117,7 @@ fn version_line_and_about() {
         find_text(&h, &line).is_some(),
         "About does not show {line:?}"
     );
-    let license = tr("License: {license}").replace("{license}", "Apache-2.0");
+    let license = bae_ui::tr("License: {license}").replace("{license}", "Apache-2.0");
     assert!(find_text(&h, &license).is_some());
     let _ = bae_platform::take_launches();
     let repository = "github.com/FELIXDAD/betterAfterEffects";
@@ -125,7 +125,7 @@ fn version_line_and_about() {
     click_at(&mut h, at.center());
     let opened = bae_platform::Launch::Open(bae_platform::links::REPOSITORY.into());
     assert_eq!(bae_platform::take_launches(), [opened]);
-    let report = h.get_by_label(tr("Report a Problem...")).rect();
+    let report = h.get_by_label(bae_ui::tr("Report a Problem...")).rect();
     click_at(&mut h, report.center());
     let asked = h.state_mut().workspace.take_settings_requests();
     assert!(
