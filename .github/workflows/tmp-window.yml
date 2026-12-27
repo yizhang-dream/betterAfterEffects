@@ -1,0 +1,32 @@
+name: tmp guide layer window
+on: { push: { branches: ['tmp/guide-window-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', PYTHONUTF8: 1, GH_TOKEN: '${{ github.token }}' }
+jobs:
+  w:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+        if: ${{ 'after' == 'after' }}
+      - uses: Swatinem/rust-cache@v2.9.3
+        if: ${{ 'after' == 'after' }}
+        with: { shared-key: tmp-win-build-bae, save-if: false }
+      - run: |
+          cargo build --locked --release -p bae -p bae-aex-runner 2>&1 | tail -3 && mkdir program && cp target/release/bae*.exe program/
+          pip install pillow comtypes --quiet
+          python -c "import gzip; open('eyes.aep','wb').write(gzip.open('crates/bae-interop-ae/tests/aep/eyes.aep.gz').read())"
+      - shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: |
+          exe=$(find program -name bae.exe | head -1); mkdir -p r
+          BAE_LANG=zh timeout 700 python -u tools/windows/real_guide.py "$exe" zh eyes.aep > r/zh.txt 2>&1 || echo "ENDED $?" >> r/zh.txt
+          timeout 700 python -u tools/windows/use_mouse.py "$exe" en eyes.aep --only "Guide Layer after,lies over" > r/en.txt 2>&1 || echo "ENDED $?" >> r/en.txt
+          for l in zh en; do for f in $l/*.png; do cp "$f" "r/$l-$(basename "$f")"; done; done; ls r
+      - if: always()
+        run: |
+          git config user.name tmp; git config user.email tmp@users.noreply.github.com
+          cd r; for f in *; do printf '100644 blob %s\t%s\n' "$(git hash-object -w --no-filters "$f")" "$f"; done > ../tree.txt
+          git push -q -f origin "$(git commit-tree "$(git mktree < ../tree.txt)" -m result):refs/heads/tmp/result-guide-r3-after"
