@@ -539,6 +539,54 @@ mod tests {
         assert_ne!(log.entries()[0].label, "dangling");
     }
 
+    /// Everybody's steps, or one's: an agent's that it can still undo have a
+    /// button, the user's have not (they have Undo).
+    #[test]
+    fn an_agents_steps_can_be_taken_back_one_by_one() {
+        let log = std::sync::Arc::new(HistoryLog::new());
+        let mut stage = Stage::new();
+        let own = SublayerId::new("agent/claude").unwrap();
+        stage.create_sublayer(own.clone(), 0).unwrap();
+        {
+            let log = log.clone();
+            stage.subscribe(move |e| log.record(e));
+        }
+        let registry = CommandRegistry::with_builtins();
+        let agent = AuthorId::new("agent:claude").unwrap();
+        let me = AuthorId::new("user:me").unwrap();
+        for (who, path) in [(&agent, "/A"), (&me, "/B"), (&agent, "/C")] {
+            let target = if who.is_agent() {
+                own.clone()
+            } else {
+                SublayerId::root()
+            };
+            stage.set_edit_target(&target).unwrap();
+            let params = serde_json::json!({ "path": path, "prim_type": "Comp" });
+            registry
+                .execute(&mut stage, who, "prim.create", params)
+                .unwrap();
+        }
+        let mut panel = HistoryPanel::default();
+        let rows = |panel: &HistoryPanel, stage: &Stage| -> Vec<Option<u64>> {
+            let entries = log.entries();
+            let rows = panel.rows(&entries, stage, &me);
+            rows.iter().map(|r| r.step).collect()
+        };
+        let steps: Vec<u64> = stage.undo_steps(&agent).collect();
+        assert_eq!(rows(&panel, &stage), [Some(steps[0]), None, Some(steps[1])]);
+        panel.whose = Some(Whose::Of(agent.clone()));
+        assert_eq!(rows(&panel, &stage), [Some(steps[0]), Some(steps[1])]);
+        assert_eq!(agent_sublayer(&stage, &agent), Some(own.clone()));
+        assert_eq!(agent_of(&own), Some(agent.clone()));
+        stage.undo_step(&me, "one", &agent, steps[0]).unwrap();
+        assert_eq!(rows(&panel, &stage), [Some(steps[1])]);
+        panel.whose = Some(Whose::Mine);
+        assert_eq!(rows(&panel, &stage), [None, None]);
+        assert_eq!(panel.save_state().unwrap()["mine_only"], true);
+        panel.whose = None;
+        assert_eq!(rows(&panel, &stage), [None, None, Some(steps[1]), None]);
+    }
+
     /// The commands of a dialog's OK are one entry, named by the command; its
     /// live preview is none, cancelled or not.
     #[test]

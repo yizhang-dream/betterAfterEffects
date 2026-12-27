@@ -1033,3 +1033,51 @@ fn a_step_taken_out_is_a_step_of_who_took_it() {
     two.undo(1);
     assert_eq!(two.number("/c/one", "opacity"), None);
 }
+
+/// An agent's sublayer turned off: the project is as if the agent had done
+/// nothing, and what the user changes then does not go under it again.
+#[test]
+fn a_hidden_proposal_is_not_there() {
+    let reg = CommandRegistry::with_builtins();
+    let mut stage = Stage::new();
+    stage.create_sublayer(proposal(), 0).unwrap();
+    let [me, agent] = ["user:a", "agent:claude"].map(|a| AuthorId::new(a).unwrap());
+    let run = |stage: &mut Stage, who: &AuthorId, id: &str, params: Json| {
+        let own = if who.is_agent() { proposal() } else { root() };
+        stage.set_edit_target(&own).unwrap();
+        reg.execute(stage, who, id, params).unwrap();
+        stage.set_edit_target(&root()).unwrap();
+    };
+    let layer = |path: &str| json!({"path": path, "prim_type": "Layer"});
+    let value = |path: &str, v: f64| json!({"path": path, "attr": "x", "value": {"type": "float", "value": v}});
+    let is = |stage: &Stage, path: &str| stage.prim(&p(path))?.value("x")?.as_f64();
+    for path in ["/a", "/b"] {
+        run(&mut stage, &me, "prim.create", layer(path));
+        run(&mut stage, &me, "attr.set", value(path, 1.0));
+        run(&mut stage, &agent, "attr.set", value(path, 2.0));
+    }
+    run(&mut stage, &agent, "prim.create", layer("/new"));
+    assert!(
+        stage.hide_sublayer(&root(), true).is_none(),
+        "the user's own"
+    );
+    let event = stage.hide_sublayer(&proposal(), true).unwrap();
+    assert_eq!(event.origin, bae_model::EventOrigin::Stack);
+    assert!(stage.hide_sublayer(&proposal(), true).is_none());
+    assert_eq!([is(&stage, "/a"), is(&stage, "/b")], [Some(1.0); 2]);
+    assert_eq!(stage.traverse(), [p("/a"), p("/b")]);
+    let copies = [stage.reading_copy(), stage.snapshot_reader()().unwrap()];
+    for copy in copies {
+        assert_eq!(copy.traverse(), stage.traverse());
+        assert_eq!(is(&copy, "/a"), Some(1.0));
+    }
+    // It is saved all the same.
+    assert_eq!(stage.layer_stack().len(), 2);
+    run(&mut stage, &me, "attr.set", value("/a", 3.0));
+    assert_eq!(is(&stage, "/a"), Some(3.0));
+    stage.hide_sublayer(&proposal(), false).unwrap();
+    assert_eq!([is(&stage, "/a"), is(&stage, "/b")], [Some(3.0), Some(2.0)]);
+    assert!(stage.has_prim(&p("/new")));
+    stage.undo(&me).unwrap();
+    assert_eq!(is(&stage, "/a"), Some(2.0));
+}
