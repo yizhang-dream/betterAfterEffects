@@ -1,0 +1,230 @@
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+   Compiling parley_engine v0.13.0
+   Compiling vello v0.12.0
+warning: `bae-render` (lib) generated 4 warnings
+   Compiling vello_cpu v0.1.0
+   Compiling linesweeper v0.5.0
+   Compiling rayon v1.12.0
+   Compiling bae-vector v0.2.5 (D:\a\betterAfterEffects\betterAfterEffects\crates\bae-vector)
+   Compiling parley v0.13.0
+   Compiling bae-text v0.2.5 (D:\a\betterAfterEffects\betterAfterEffects\crates\bae-text)
+    Finished `test` profile [unoptimized] target(s) in 10m 11s
+     Running unittests src\lib.rs (target\debug\build\bae-text/b9cda99298324abc\out\bae_text-b9cda99298324abc.exe)
+
+running 40 tests
+test animator::tests::blur_is_as_strong_as_ae ... ok
+test animator::tests::character_value_is_reached_through_the_characters_between ... ok
+test animator::tests::character_offset_and_value_follow_adobes_examples ... ok
+test animator::tests::what_is_off_is_as_if_it_were_not_there ... ok
+--
+test result: ok. 40 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.62s
+
+     Running tests\ae_layouts.rs (target\debug\build\bae-text/9a63b8a33f11b3fa\out\ae_layouts-9a63b8a33f11b3fa.exe)
+
+running 4 tests
+test wide_characters_are_kerned_as_after_effects_does ... ok
+test a_line_without_spaces_fills_its_box ... ok
+test lines_are_where_after_effects_puts_them ... ok
+test optical_kerning_is_near_after_effects ... FAILED
+
+failures:
+
+---- optical_kerning_is_near_after_effects stdout ----
+
+thread 'optical_kerning_is_near_after_effects' (584) panicked at crates\bae-text\tests\ae_layouts.rs:312:9:
+114,637: -390, AE -340
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    optical_kerning_is_near_after_effects
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+error: test failed, to rerun pass `-p bae-text --test ae_layouts`
+     Running tests\ae_styles.rs (target\debug\build\bae-text/d161c009dd80453b\out\ae_styles-d161c009dd80453b.exe)
+
+running 1 test
+test styled_text_is_as_large_and_where_ae_has_it ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s
+
+     Running tests\animators.rs (target\debug\build\bae-text/9bb48faf0068cd5b\out\animators-9bb48faf0068cd5b.exe)
+
+running 12 tests
+test animators_bring_out_a_fill_or_stroke_that_is_off ... ok
+test an_expression_selector_replaces_the_selection_above ... ok
+test line_anchor_keeps_its_share_of_the_line_in_place ... ok
+test animated_layouts_of_a_kept_shape_are_the_ones_shaped_anew ... ok
+test rotation_scale_color_and_balanced_tracking ... ok
+test replaced_characters_sit_in_the_room_of_the_original ... ok
+test square_units_offset_reversal_and_add ... ok
+test tracking_grows_justified_lines_from_their_middle ... ok
+test square_position_and_opacity_match_ae_frames ... ok
+test tracking_type_and_alignment_place_the_space_as_ae_does ... ok
+--
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests\cpu.rs (target\debug\build\bae-text/3698e12c5ee7173f\out\cpu-3698e12c5ee7173f.exe)
+
+running 5 tests
+test cpu_text_matches_vello_on_hardware_adapters ... ok
+test character_opacity_composites_fill_and_stroke_together ... ok
+test a_wide_stroke_leaves_no_hole_in_a_letter ... ok
+test cpu_backend_draws_text ... ok
+test fill_and_stroke_order_and_no_fill ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+
+     Running tests\font_fallback.rs (target\debug\build\bae-text/9c93c55c08f9e8d2\out\font_fallback-9c93c55c08f9e8d2.exe)
+
+running 2 tests
+test a_damaged_font_is_not_used ... ok
+test missing_fonts_draw_with_the_faces_that_have_the_glyphs ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\fonts_later.rs (target\debug\build\bae-text/0f486ead06677aa8\out\fonts_later-0f486ead06677aa8.exe)
+
+running 1 test
+test a_font_that_is_not_read_yet_is_not_waited_for ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests\gpu.rs (target\debug\build\bae-text/040db3bb4d24dc09\out\gpu-040db3bb4d24dc09.exe)
+
+running 12 tests
+test a_stroke_is_as_wide_on_a_stretched_character ... ok
+test chinese_text_renders_above_the_baseline ... ok
+test animated_blur_softens_the_selected_characters ... ok
+test character_scales_stretch_the_drawn_text ... ok
+test enormous_text_casts_its_shadow ... ok
+test faux_bold_is_as_thick_as_in_after_effects ... ok
+test font_axis_weight_thickens_the_selected_characters ... ok
+test per_character_3d_turns_each_character_in_3d ... ok
+test placed_glyphs_reuse_only_matching_coverage ... ok
+test stroke_and_faux_bold_add_ink ... ok
+--
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+     Running tests\layout.rs (target\debug\build\bae-text/0dd06de0b87a5cec\out\layout-0dd06de0b87a5cec.exe)
+
+running 19 tests
+test all_caps_keeps_character_indices ... ok
+test centred_paragraph_lines_centre_in_the_box ... ok
+test box_first_baseline_uses_the_largest_nominal_ascender_on_the_first_line ... ok
+test horizontal_and_vertical_scale_stretch_the_glyphs ... ok
+test mixed_styles_share_a_line_and_paragraphs_have_independent_margins ... ok
+test pair_kerning_is_what_the_font_has ... ok
+test point_text_alignment_and_lines ... ok
+test chinese_falls_back_to_a_system_cjk_font ... ok
+test installed_fonts_have_files_and_project_fonts_are_added ... ok
+test chinese_paragraph_text_wraps_with_kinsoku ... ok
+--
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.13s
+
+     Running tests\named_instances.rs (target\debug\build\bae-text/d13573a2c5d5c528\out\named_instances-d13573a2c5d5c528.exe)
+
+running 4 tests
+test a_familys_faces_are_its_instances ... ok
+test instances_are_as_wide_and_as_large_as_in_after_effects ... ok
+test places_on_the_axes_have_names ... ok
+test every_instance_is_found_by_its_name ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+   Doc-tests bae_text
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: 1 target failed:
+    `-p bae-text --test ae_layouts`
+    Checking serde_core v1.0.229
+    Checking windows-link v0.2.1
+    Checking cfg-if v1.0.5
+    Checking stable_deref_trait v1.2.1
+    Checking foldhash v0.2.0
+    Checking libm v0.2.16
+    Checking bytemuck v1.25.2
+    Checking equivalent v1.0.3
+    Checking once_cell v1.21.4
+    Checking allocator-api2 v0.2.21
+    Checking thiserror v2.0.21
+    Checking scopeguard v1.2.0
+    Checking lock_api v0.4.14
+--
+warning: constant `STRAIGHT` is never used
+  --> crates\bae-render\src\color_pass.rs:83:7
+   |
+83 | const STRAIGHT: u32 = 1 << 30;
+   |       ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `INWARDS` is never used
+  --> crates\bae-render\src\color_pass.rs:84:7
+   |
+84 | const INWARDS: u32 = 1 << 31;
+   |       ^^^^^^^
+
+warning: method `for_one_frame` is never used
+   --> crates\bae-render\src\source.rs:213:19
+    |
+158 | impl GpuImage {
+    | ------------- method in this implementation
+...
+213 |     pub(crate) fn for_one_frame(mut self) -> Self {
+    |                   ^^^^^^^^^^^^^
+
+warning: field `revision` is never read
+  --> crates\bae-render\src\source_sound.rs:59:16
+   |
+57 | pub struct CompSound {
+   |            --------- field in this struct
+58 |     /// The state of the document it was read in, by whoever read it.
+59 |     pub(crate) revision: u64,
+   |                ^^^^^^^^
+
+warning: `bae-render` (lib) generated 4 warnings
+    Checking bae-vector v0.2.5 (D:\a\betterAfterEffects\betterAfterEffects\crates\bae-vector)
+    Checking bae-text v0.2.5 (D:\a\betterAfterEffects\betterAfterEffects\crates\bae-text)
+    Finished `dev` profile [unoptimized] target(s) in 1m 15s
+-- end
+
+warning: `bae-render` (lib) generated 4 warnings
+    Checking bae-vector v0.2.5 (D:\a\betterAfterEffects\betterAfterEffects\crates\bae-vector)
+    Checking bae-text v0.2.5 (D:\a\betterAfterEffects\betterAfterEffects\crates\bae-text)
+    Finished `dev` profile [unoptimized] target(s) in 1m 15s
