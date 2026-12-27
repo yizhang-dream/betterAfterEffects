@@ -10,6 +10,7 @@ use egui::Ui;
 use super::{CustomWorkspace, Workbench};
 use crate::a11y::Accessible as _;
 use crate::dialog::{self, Outcome};
+use crate::dock::Layout;
 use crate::i18n::tr;
 use crate::theme::color;
 use crate::workspace::WorkspacePreset;
@@ -73,6 +74,13 @@ impl Workbench {
         if title.is_empty() {
             return None;
         }
+        let id = self.add_workspace(title, self.keymap_id(), self.dock.layout.clone());
+        self.switch_workspace(&id);
+        Some(id)
+    }
+
+    /// A new workspace of the user's; its id.
+    pub fn add_workspace(&mut self, title: &str, keymap: String, layout: Layout) -> String {
         let mut n = self.state.custom.len() + 1;
         let id = loop {
             let id = format!("{CUSTOM_PREFIX}{n}");
@@ -85,14 +93,18 @@ impl Workbench {
             id.clone(),
             CustomWorkspace {
                 title: title.to_owned(),
-                keymap: self.keymap_id(),
-                layout: self.dock.layout.clone(),
+                keymap,
+                layout,
             },
         );
         self.rebuild_workspaces();
         self.register_workspace_menu(&id, title);
-        self.switch_workspace(&id);
-        Some(id)
+        id
+    }
+
+    /// Whether there is a panel `id`, of BAE or an extension or script.
+    pub fn has_panel(&self, id: &str) -> bool {
+        self.kinds.contains(id)
     }
 
     pub(super) fn register_workspace_menu(&self, id: &str, title: &str) {

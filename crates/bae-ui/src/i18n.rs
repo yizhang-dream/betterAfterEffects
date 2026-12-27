@@ -140,6 +140,7 @@ const ZH: &[(&str, &str)] = &[
     ("Edit Workspaces...", "编辑工作区..."),
     ("Edit Workspaces", "编辑工作区"),
     ("Save as New Workspace...", "另存为新工作区..."),
+    ("Import AE Workspaces...", "导入 AE 工作区..."),
     ("New Workspace", "新建工作区"),
     (
         "Assign Shortcut to “{name}” Workspace",

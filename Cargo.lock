@@ -584,6 +584,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "png",
  "rfd",
+ "roxmltree",
  "serde",
  "serde_json",
  "skrifa 0.49.0",
