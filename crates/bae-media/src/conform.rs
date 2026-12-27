@@ -39,7 +39,8 @@ impl CacheFolders {
         let entry: Entry = serde_json::from_reader(File::open(self.entry(id)).ok()?).ok()?;
         let audio = self.audio(id);
         (entry.source == path
-            && fs::metadata(&audio).is_ok_and(|m| m.is_file() && m.len() == entry.bytes))
+            && fs::metadata(&audio).is_ok_and(|m| m.is_file() && m.len() == entry.bytes)
+            && (entry.placed || !crate::mp4::begins_apart(path)))
         .then_some(audio)
     }
 
@@ -62,6 +63,7 @@ impl CacheFolders {
             &Entry {
                 source: path.to_owned(),
                 bytes,
+                placed: true,
             },
         )?;
         audio.persist(self.audio(id))?;
@@ -114,6 +116,10 @@ impl CacheFolders {
 struct Entry {
     source: PathBuf,
     bytes: u64,
+    /// Since 0.2.7 the sound is where the movie has it when it begins apart from the
+    /// picture: files of such movies from before are made again.
+    #[serde(default)]
+    placed: bool,
 }
 
 /// IEEE float WAV, preserving the decoder's native channel count, sample rate and headroom.
@@ -301,5 +307,24 @@ mod tests {
         assert!(!audio.exists());
         assert!(!folders.entry(id).exists());
         assert!(folders.media.join("notes.wav").is_file());
+    }
+
+    /// Sound kept by a version that had it at the wrong time is made again, no other.
+    #[test]
+    fn sound_out_of_step_is_made_again() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let dir = tempfile::tempdir().unwrap();
+        let folders = CacheFolders::new(&dir.path().join("index"), &dir.path().join("pcm"));
+        for (file, kept) in [("late-sound.mp4", false), ("h264-192x128.mp4", true)] {
+            let source = fixtures.join(file);
+            let id = source_id_for(&source);
+            folders.conform(&source).unwrap();
+            assert!(folders.ready(&source, id).is_some(), "{file}");
+            let entry = fs::read_to_string(folders.entry(id)).unwrap();
+            let before = entry.replace(",\"placed\":true", "");
+            assert_ne!(before, entry);
+            fs::write(folders.entry(id), before).unwrap();
+            assert_eq!(folders.ready(&source, id).is_some(), kept, "{file}");
+        }
     }
 }

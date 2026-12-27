@@ -243,7 +243,7 @@ impl Source {
                 u32::from(hardware),
             )?;
             attrs.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
-            let reader: IMFSourceReader = platform.open_url(&CLSID_MFSourceReader, path, &attrs)?;
+            let reader = platform.open_reader(path, &attrs)?;
             reader.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;
             reader.SetStreamSelection(VIDEO, true)?;
             let native = reader.GetNativeMediaType(VIDEO, 0)?;
@@ -845,7 +845,7 @@ fn audio_streams(reader: &IMFSourceReader, path: &Path) -> windows::core::Result
             };
             let sample_rate = ty.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap_or(0);
             let frame_count = if streams.is_empty() {
-                crate::mp4::audio_trim(path, sample_rate).and_then(|trim| trim.valid)
+                crate::mp4::audio_trim(path, sample_rate).and_then(|trim| trim.frames(None))
             } else {
                 None
             };

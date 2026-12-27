@@ -1,0 +1,14 @@
+#!/bin/bash
+# Movies whose picture and sound do not begin together, and one in fragments (ffmpeg 7):
+#   late-sound.mp4        the sound begins 0.5 s after the picture
+#   late-picture.mp4      the picture begins 0.52 s after the sound (an empty edit)
+#   fragmented.mp4        both together, in fragments, without edit lists
+# In the time of the movie the tone begins at 1.0 s in each.
+set -e
+cd "$(dirname "$0")"
+picture=(-f lavfi -i "testsrc2=s=64x36:r=25:d=1.6")
+tone() { echo "aevalsrc='if(gte(t,$1),0.5*sin(2*PI*440*t),0)':s=48000:d=$2"; }
+coded=(-map 0:v -map 1:a -c:v libx264 -preset veryfast -crf 40 -pix_fmt yuv420p -c:a aac -b:a 32k -ac 1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact)
+ffmpeg -v error -y "${picture[@]}" -itsoffset 0.5 -f lavfi -i "$(tone 0.5 1.1)" "${coded[@]}" late-sound.mp4
+ffmpeg -v error -y -itsoffset 0.5 "${picture[@]}" -f lavfi -i "$(tone 1 2.1)" "${coded[@]}" -fps_mode passthrough late-picture.mp4
+ffmpeg -v error -y "${picture[@]}" -f lavfi -i "$(tone 1 1.6)" "${coded[@]}" -bf 0 -movflags frag_keyframe+empty_moov+default_base_moof fragmented.mp4

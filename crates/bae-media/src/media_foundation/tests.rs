@@ -629,3 +629,53 @@ fn benchmark_upload() {
         );
     }
 }
+
+/// The same movie by every way Windows has of naming it: on a share, too, where it was
+/// colour bars and BAE asked for the decoder component.
+#[test]
+fn movies_open_on_shares_and_by_long_paths() {
+    if let Err(MediaError::Unsupported(_)) = Platform::new() {
+        return;
+    }
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/h264-192x128.mp4");
+    let local = file.to_str().unwrap().replace('/', "\\");
+    let (drive, rest) = local.split_once(':').unwrap();
+    // The share Windows makes of every drive, for administrators.
+    let share = format!(r"localhost\{drive}${rest}");
+    let mut opened = 0;
+    for path in [
+        local.clone(),
+        format!(r"\\?\{local}"),
+        format!(r"\\{share}"),
+        format!("//{}", share.replace('\\', "/")),
+        format!(r"\\?\UNC\{share}"),
+    ] {
+        let path = Path::new(&path);
+        if let Err(error) = std::fs::File::open(path) {
+            eprintln!("SKIP: {}: {error}", path.display());
+            continue;
+        }
+        let mut source = Source::open_with_hardware(path, false)
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        for index in [21, 4] {
+            let frame = source.decode_cpu(&FrameRequest::new(index)).unwrap();
+            assert_picture(&frame, index);
+        }
+        opened += 1;
+    }
+    assert!(opened >= 2, "{opened}");
+}
+
+/// A file that is not found is not a file in need of another decoder.
+#[test]
+fn a_file_that_is_not_there_is_said_to_be_missing() {
+    let Ok(platform) = Platform::new() else {
+        return;
+    };
+    let attrs = platform.attributes().unwrap();
+    for path in [r"C:\nowhere\none.mp4", r"\\?\C:\nowhere\none.mp4"] {
+        let error = platform.open_reader(Path::new(path), &attrs).err();
+        let found = |e: &MediaError| matches!(e, MediaError::Io { .. });
+        assert!(error.as_ref().is_some_and(found), "{path}: {error:?}");
+    }
+}

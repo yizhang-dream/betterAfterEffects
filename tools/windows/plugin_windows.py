@@ -252,35 +252,35 @@ def asked_later(results, front, bae, names, said, ours, asks):
     if found:
         answered("change")
 
-    # It asks when it only updates its controls, which show one more effect of its: that is said in the corner first.
-    with open(asks, "w") as file:
-        file.write("update")
-    since = max(0, len(front.seen) - 1)
-    print(bae.tool("script_run", source=COMP)[:200])
-    line = until(lambda: names.find("Is it all right?"), 60, None)
-    results.add(bool(line), f"update: the line says what it asks: {line}")
-    others = front.others(since, pid)
-    results.add(not others, f"update: nothing came before BAE by itself: {others}")
-    link = line and (names.find("Open Window") or names.find("打开窗口"))
-    if link:
+    # What it asks when it only updates its controls, which show one more effect of its, or in its idle time, is said in the corner first.
+    for what, script in (("update", COMP), ("idle", NAME)):
+        starts = len([line for line in said() if line.startswith("starts")])
+        with open(asks, "w") as file:
+            file.write(what)
+        since = max(0, len(front.seen) - 1)
+        print(bae.tool("script_run", source=script)[:200])
+        line = until(lambda: names.find("Is it all right?"), 60, None)
+        results.add(bool(line), f"{what}: the line says what it asks: {line}")
+        others = front.others(since, pid)
+        results.add(not others, f"{what}: nothing came before BAE by itself: {others}")
+        link = line and (names.find("Open Window") or names.find("打开窗口"))
+        if not link:
+            continue
         click(*link[1])
         found = until(seen, 60, None)
-        results.add(bool(found), f"update: the question is in front: {about(U.GetForegroundWindow())}")
-        if found:
-            answered("update")
-
-    # In its idle time BAE stands still and can say nothing: the question comes by itself, once.
-    starts = len([line for line in said() if line.startswith("starts")])
-    with open(asks, "w") as file:
-        file.write("idle")
-    print(bae.tool("script_run", source=NAME)[:200])
-    found = until(seen, 90, None)
-    results.add(bool(found), f"idle: the question is in front: {about(U.GetForegroundWindow())}")
-    if found:
-        answered("idle", 12)
-        time.sleep(5)
-        now = len([line for line in said() if line.startswith("starts")])
-        results.add(now == starts + 1, f"idle: it started once more: {starts}, then {now}")
+        results.add(bool(found), f"{what}: the question is in front: {about(U.GetForegroundWindow())}")
+        if not found:
+            print("still said:", names.find("Is it all right?"), said()[-3:])
+            bae.shot(f"{what}_not_seen")
+            continue
+        if what == "update":
+            answered(what)
+        else:
+            # (Longer than an idle hook without a question may take.)
+            answered(what, 12)
+            time.sleep(5)
+            now = len([line for line in said() if line.startswith("starts")])
+            results.add(now == starts + 1, f"{what}: it started once more: {starts}, then {now}")
 
 
 if __name__ == "__main__":

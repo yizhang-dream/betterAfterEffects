@@ -493,3 +493,36 @@ fn sound_that_loops_goes_on_at_the_next_sample() {
         assert!(steps(10_000..heard.len()) < usual * 1.01, "{stretch}");
     }
 }
+
+/// Movies whose picture and sound begin apart (`fixtures/generate_offsets.sh`): the source
+/// begins with the first picture, and the sound is where the movie has it (After Effects
+/// 26.2.1). One in fragments has its sound at all.
+#[test]
+fn sound_begins_where_the_movie_has_it() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    for (file, tone, length) in [
+        ("late-sound.mp4", 1.0, Some(1.6)),
+        ("late-picture.mp4", 0.48, Some(1.58)),
+        ("fragmented.mp4", 1.0, None),
+    ] {
+        let path = fixtures.join(file);
+        let mut source = FileAudio::open(&path).unwrap();
+        assert_eq!(audio::probe(&path)[0], *source.info(), "{file}");
+        let frames = source.info().frame_count.map(|n| n as f64);
+        if let Some(length) = length {
+            let frames = frames.unwrap() / f64::from(RATE);
+            assert!((frames - length).abs() < 0.03, "{file}: {frames} s");
+        }
+        let whole = source.read(0, u64::from(RATE) * 3).unwrap().samples;
+        let heard = whole.iter().position(|v| v.abs() > 0.1).unwrap() as f64 / f64::from(RATE);
+        assert!((heard - tone).abs() < 0.005, "{file}: heard at {heard} s");
+        // The same from anywhere: in the silence, across the beginning, after a jump back.
+        for start in [60_000, 100, 22_000, 47_000, 0, 30_000] {
+            let part = source.read(start, 4000).unwrap().samples;
+            let same = &whole[start as usize..start as usize + 4000];
+            let apart = |(a, b): (&f32, &f32)| (a - b).abs() > 1e-3;
+            assert_eq!(part.len(), 4000, "{file} at {start}");
+            assert!(!part.iter().zip(same).any(apart), "{file} at {start}");
+        }
+    }
+}

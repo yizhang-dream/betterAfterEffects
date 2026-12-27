@@ -2,6 +2,7 @@
 //! A pre-comp layer's sound is its composition's mix; Time Remap and Time
 //! Stretch change a layer's speed and pitch together, as in AE.
 mod nested;
+pub(crate) mod opening;
 mod remap;
 mod sinc;
 use nested::Nested;
@@ -43,6 +44,8 @@ struct Footage {
     path: PathBuf,
     /// Opened when it is first needed.
     file: Option<FileAudio>,
+    /// Somebody opens it already ([`opening`]).
+    asked: bool,
     sound: ItemSound,
     joined: Vec<f32>,
 }
@@ -53,6 +56,7 @@ impl Footage {
         Footage {
             path,
             file: None,
+            asked: false,
             sound: ItemSound::of(asset),
             joined: Vec::new(),
         }
@@ -60,11 +64,18 @@ impl Footage {
 }
 
 impl Input {
-    fn open(&mut self, cache: Option<&ConformedAudio>) -> Result<(), MediaError> {
+    fn open(
+        &mut self,
+        cache: Option<&ConformedAudio>,
+        opened: &opening::Opened,
+    ) -> Result<(), MediaError> {
         if let Input::File(footage) = self
             && footage.file.is_none()
         {
-            footage.file = Some(ConformedAudio::open_source(cache, &footage.path)?);
+            footage.file = Some(match opened.take(&footage.path) {
+                Some(file) => file,
+                None => ConformedAudio::open_source(cache, &footage.path)?,
+            });
         }
         Ok(())
     }
@@ -111,6 +122,8 @@ type Place<'a> = &'a dyn Fn(&PrimView<'_>) -> Option<PathBuf>;
 #[derive(Default)]
 pub struct AudioMix {
     cache: Option<Arc<ConformedAudio>>,
+    /// Files opened ahead of their time, those of the mixes in it, too.
+    opened: Arc<opening::Opened>,
     tracks: Vec<Track>,
 }
 
@@ -261,6 +274,7 @@ impl AudioMix {
         }
         Self {
             cache: None,
+            opened: Default::default(),
             tracks: tracks.into_iter().map(|(_, t)| t).collect(),
         }
     }
@@ -282,6 +296,7 @@ impl AudioMix {
         Self::of_footage(Footage {
             path,
             file: None,
+            asked: false,
             sound: ItemSound::default(),
             joined: Vec::new(),
         })
@@ -290,6 +305,7 @@ impl AudioMix {
     fn of_footage(file: Footage) -> Self {
         Self {
             cache: None,
+            opened: Default::default(),
             tracks: vec![Track {
                 input: Input::File(file),
                 kernel: None,
@@ -308,35 +324,30 @@ impl AudioMix {
     }
 
     fn set_cache(&mut self, cache: Option<Arc<ConformedAudio>>) {
-        for track in &mut self.tracks {
-            if let Input::Comp(nested) = &mut track.input {
-                nested.mix.set_cache(cache.clone());
-            }
-        }
-        self.cache = cache;
+        self.share(cache, self.opened.clone());
     }
 
-    /// Probe enabled sources on the preview producer, before the first seek.
-    pub(crate) fn prepare_sources(&mut self, rate: u32) {
+    /// The mixes in it have what it has.
+    fn share(&mut self, cache: Option<Arc<ConformedAudio>>, opened: Arc<opening::Opened>) {
+        for track in &mut self.tracks {
+            if let Input::Comp(nested) = &mut track.input {
+                nested.mix.share(cache.clone(), opened.clone());
+            }
+        }
+        (self.cache, self.opened) = (cache, opened);
+    }
+
+    /// For the preview's producer, before the first seek: what does not need the files.
+    pub(crate) fn prepare(&mut self, rate: u32) {
+        self.share(self.cache.clone(), self.opened.clone());
+        self.prepare_effects(rate);
+    }
+
+    fn prepare_effects(&mut self, rate: u32) {
         for track in &mut self.tracks {
             track.effects.prepare(rate);
             if let Input::Comp(nested) = &mut track.input {
-                nested.mix.prepare_sources(rate);
-            }
-            if track.input.open(self.cache.as_deref()).is_err() {
-                continue;
-            }
-            let source_rate = track.input.rate(rate);
-            if track.remap.is_none() {
-                let step = source_step(track.timing, source_rate, rate);
-                if (step.abs() - 1.0).abs() > 1e-9 {
-                    track.kernel = Some(Sinc::new((1.0 / step.abs()).min(1.0)));
-                }
-            }
-            let at = track.timing.in_point.min(track.timing.out_point);
-            let first = track.source_seconds(at) * source_rate;
-            if track.input.file().is_some() {
-                let _ = track.input.read(first.max(0.0) as u64, 1, rate);
+                nested.mix.prepare_effects(rate);
             }
         }
     }
@@ -376,7 +387,7 @@ impl AudioMix {
     ) -> Result<(), MediaError> {
         out.fill([0.0; 2]);
         for track in &mut self.tracks {
-            track.add(start, rate, out, self.cache.as_deref())?;
+            track.add(start, rate, out, (self.cache.as_deref(), &self.opened))?;
         }
         Ok(())
     }
@@ -388,7 +399,7 @@ impl Track {
         start: i64,
         rate: u32,
         out: &mut [[f32; 2]],
-        cache: Option<&ConformedAudio>,
+        (cache, opened): (Option<&ConformedAudio>, &opening::Opened),
     ) -> Result<(), MediaError> {
         let first_at = |time: Time| {
             (i128::from(time.0) * i128::from(rate) + i128::from(Time::FLICKS_PER_SECOND) - 1)
@@ -400,7 +411,7 @@ impl Track {
         if a >= b {
             return Ok(());
         }
-        self.input.open(cache)?;
+        self.input.open(cache, opened)?;
         if self.remap.is_some() {
             return self.add_remapped(start, rate, out, (a, b));
         }
