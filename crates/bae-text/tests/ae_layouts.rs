@@ -261,3 +261,57 @@ fn wide_characters_are_kerned_as_after_effects_does() {
         wrong.join("\n")
     );
 }
+
+/// Optical kerning (`tests/ae/optical.json`, written by `tests/ae/optical.jsx` in AE 26.2.1):
+/// what AE makes of the outlines, to within a hundredth of the size for nearly every pair, and
+/// for a whole number.
+#[test]
+fn optical_kerning_is_near_after_effects() {
+    let mut fonts = FontSystem::new();
+    let ae: Value = serde_json::from_str(include_str!("ae/optical.json")).unwrap();
+    let font = ae["font"].as_str().unwrap();
+    if !matches!(fonts.resolve(font), FontMatch::Found(_)) {
+        return;
+    }
+    let letters: Vec<char> = ae["characters"].as_str().unwrap().chars().collect();
+    let mut place = |text: &str, kern: AutoKern| {
+        let mut doc = TextDocument::new(text, font, 1000.);
+        doc.edit_styles(0..text.chars().count(), |s| s.auto_kern = kern);
+        layout_text(&mut fonts, &doc).chars.last().unwrap().origin.x
+    };
+    let mut kerned = |text: &str| place(text, AutoKern::Optical) - place(text, AutoKern::None);
+    let of = |a: char, b: char| {
+        let at = letters.iter().position(|l| *l == b).unwrap();
+        ae["kerning"][a.to_string()][at].as_f64().unwrap()
+    };
+    let mut off = Vec::new();
+    for a in &letters {
+        for b in &letters {
+            let (ours, theirs) = (kerned(&format!("{a}{b}")), of(*a, *b));
+            off.push((
+                (ours - theirs).abs(),
+                format!("{a}{b}: {ours:.0}, AE {theirs}"),
+            ));
+        }
+    }
+    off.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let far: Vec<_> = off.iter().filter(|(off, _)| *off > 20.).collect();
+    let mean = off.iter().map(|(off, _)| off).sum::<f64>() / off.len() as f64;
+    let worst = &far[..far.len().min(12)];
+    assert!(
+        mean < 5.,
+        "{mean:.1} on average, {} far: {worst:?}",
+        far.len()
+    );
+    assert!(far.len() < off.len() / 25, "{} far: {worst:?}", far.len());
+    for number in ["114,637", "1234567890", "HELLO", "Notations"] {
+        let chars: Vec<char> = number.chars().filter(|c| letters.contains(c)).collect();
+        let text: String = chars.iter().collect();
+        let theirs: f64 = chars.windows(2).map(|p| of(p[0], p[1])).sum();
+        let ours = kerned(&text);
+        assert!(
+            (ours - theirs).abs() < 30.,
+            "{text}: {ours:.0}, AE {theirs}"
+        );
+    }
+}
