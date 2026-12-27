@@ -30,13 +30,18 @@ const SCRIPTING: [(&str, &str, bool); 4] = [
     ),
 ];
 
+/// Where Adobe's programs keep their preferences.
+pub fn root() -> Option<PathBuf> {
+    if cfg!(windows) {
+        bae_platform::dirs::user_config_dir().map(|d| d.join("Adobe"))
+    } else {
+        bae_platform::dirs::home_dir().map(|h| h.join("Library/Preferences/Adobe"))
+    }
+}
+
 /// Where After Effects keeps one folder of preferences per version.
 fn ae_prefs_root() -> Option<PathBuf> {
-    if cfg!(windows) {
-        bae_platform::dirs::user_config_dir().map(|d| d.join(r"Adobe\After Effects"))
-    } else {
-        bae_platform::dirs::home_dir().map(|h| h.join("Library/Preferences/Adobe/After Effects"))
-    }
+    root().map(|adobe| adobe.join("After Effects"))
 }
 
 /// `<root>/<version>/Adobe After Effects <version> Prefs.txt` of the highest

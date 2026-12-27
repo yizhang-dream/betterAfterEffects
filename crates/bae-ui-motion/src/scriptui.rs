@@ -64,7 +64,8 @@ pub(crate) fn keep_panels(menus: &crate::scripts::ScriptMenus, files: &[PathBuf]
 /// How the ids of scripts' panels begin.
 const KEY: &str = "scriptui.";
 
-pub(crate) fn key(path: &Path) -> String {
+/// The panel of the script `path`, wherever its file is.
+pub fn key(path: &Path) -> String {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let name = name.bytes().map(|v| format!("{v:02x}")).collect::<String>();
     format!("{KEY}{name}")

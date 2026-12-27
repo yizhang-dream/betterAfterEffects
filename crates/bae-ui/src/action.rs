@@ -147,6 +147,7 @@ pub(crate) const SHELL_ACTIONS: &[(&str, &str)] = &[
         "Assign Shortcut to Workspace",
     ),
     (ids::EDIT_WORKSPACES, "Edit Workspaces..."),
+    (ids::IMPORT_AE_WORKSPACES, "Import AE Workspaces..."),
     (ids::OPEN_PANEL, "Open Panel"),
     (ids::CLOSE_PANEL, "Close Panel"),
     (ids::MAXIMIZE_FRAME, "Maximize Panel"),

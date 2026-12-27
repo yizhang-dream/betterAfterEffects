@@ -1,3 +1,5 @@
+use egui_kittest::kittest::Queryable as _;
+
 use super::*;
 
 #[test]
@@ -84,4 +86,41 @@ fn window_frame_io_opens_closes_and_restores_the_signed_out_panel() {
             painted_texts(&h)
         );
     }
+}
+
+/// #2514: AE's workspaces, by the menu, the dialog and its buttons.
+#[test]
+fn a_workspace_of_ae_becomes_one_of_the_users() {
+    let mut h = gui();
+    let menu = "menu.window.workspace.import_ae_workspaces";
+    assert!(h.state_mut().menu(menu));
+    settle(&mut h);
+    let title = bae_ui::tr("Import AE Workspaces");
+    assert!(find_text(&h, title).is_some());
+    let choose = h.get_by_label(bae_ui::tr("Choose File...")).rect();
+    click_at(&mut h, choose.center());
+    settle(&mut h);
+    let asked = h.state_mut().workspace.take_settings_requests();
+    assert_eq!(asked, [crate::ui::ae_workspaces::CHOOSE_FILES]);
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("UserWorkspace_3.xml");
+    std::fs::write(&file, crate::ui::ae_workspaces::tests::file("剪辑台")).unwrap();
+    h.state_mut().workspace.add_ae_workspace_files(&[file]);
+    settle(&mut h);
+    assert!(find_text(&h, "剪辑台").is_some());
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    settle(&mut h);
+    assert_eq!(h.state().workspace.active_workspace_title(), "剪辑台");
+    let open = h.state().workspace.open_panels();
+    let open: Vec<_> = open.iter().map(|p| p.kind()).collect();
+    for panel in ["project", "composition", "timeline", "character", "preview"] {
+        assert!(open.contains(&panel), "{panel}: {open:?}");
+    }
+    // What BAE does not have is said.
+    let alert = h.state().workspace.current_alert().unwrap();
+    assert!(
+        alert.message.contains("com.example.none"),
+        "{}",
+        alert.message
+    );
 }
