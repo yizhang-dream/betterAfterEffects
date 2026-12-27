@@ -1,0 +1,150 @@
+//! The Effect menu.
+
+use std::collections::BTreeMap;
+
+use bae_model::effect::param_attr;
+use serde::Deserialize;
+
+use super::*;
+use crate::effects::{self, Def, FOLDER, Kind};
+
+/// Numbers of an effect, by Illustrator's names for them (`radius`); a switch is 0 or 1.
+type Params = BTreeMap<String, f64>;
+
+/// Writes `params` of the effect at `path`; what is the default is not written.
+fn write(
+    tx: &mut Transaction<'_>,
+    path: &PrimPath,
+    def: &Def,
+    params: &Params,
+) -> Result<(), CommandError> {
+    for (key, value) in params {
+        let param = def.params.iter().find(|p| p.key == *key);
+        let param = param.ok_or_else(|| fail(format!("{} has no {key}", def.name)))?;
+        finite(key, &[*value])?;
+        let attr = param_attr(param.id);
+        let value = match param.kind {
+            Kind::Real => Value::Float(*value),
+            Kind::Int => Value::Int(value.round() as i64),
+            Kind::Flag => Value::Bool(*value != 0.0),
+        };
+        set(tx, path, &attr, value)?;
+    }
+    Ok(())
+}
+
+pub struct AddEffect;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct AddEffectParams {
+    /// Objects, groups, layers: each gets one of its own.
+    pub objects: Vec<PrimPath>,
+    /// Illustrator's name of it: `Adobe Round Corners`.
+    pub effect: String,
+    #[serde(default)]
+    pub params: Params,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct EffectOutput {
+    pub paths: Vec<PrimPath>,
+}
+
+impl Command for AddEffect {
+    type Params = AddEffectParams;
+    type Output = EffectOutput;
+    const ID: &'static str = "art.add_effect";
+    const TITLE: &'static str = "Apply Effect";
+    const DESCRIPTION: &'static str = "Give objects of a drawing an effect that changes how they are seen and not what they are: round corners, pucker and bloat, zig zag, roughen, twist, offset path, transform with copies. It is done after those they have. Returns the effects.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<EffectOutput, CommandError> {
+        let def = effects::def(&p.effect);
+        let def = def.ok_or_else(|| fail(format!("there is no effect {}", p.effect)))?;
+        let mut paths = Vec::with_capacity(p.objects.len());
+        for object in &p.objects {
+            require_art(tx.stage(), object)?;
+            let folder = child(object, FOLDER)?;
+            ensure_folder(tx, &folder)?;
+            let path = child(&folder, &new_name("effect"))?;
+            create(tx, &path, PrimType::EFFECT, None)?;
+            set(tx, &path, "match_name", Value::String(def.name.to_owned()))?;
+            write(tx, &path, def, &p.params)?;
+            paths.push(path);
+        }
+        Ok(EffectOutput { paths })
+    }
+}
+
+/// The object an effect is of.
+fn object_of(stage: &Stage, effect: &PrimPath) -> Result<PrimPath, CommandError> {
+    let is = stage
+        .prim(effect)
+        .is_some_and(|v| v.is_a(&PrimType::EFFECT));
+    let folder = effect.parent().filter(|f| is && f.name() == FOLDER);
+    let object = folder.and_then(|f| f.parent());
+    let object = object.ok_or_else(|| fail(format!("{effect} is no effect of a drawing")))?;
+    require_art(stage, &object)?;
+    Ok(object)
+}
+
+pub struct SetEffect;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SetEffectParams {
+    /// Effects of one kind.
+    pub effects: Vec<PrimPath>,
+    /// What is left out stays.
+    #[serde(default)]
+    pub params: Params,
+    /// `false`: nothing is seen of it.
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+impl Command for SetEffect {
+    type Params = SetEffectParams;
+    type Output = ();
+    const ID: &'static str = "art.set_effect";
+    const TITLE: &'static str = "Edit Effect";
+    const DESCRIPTION: &'static str =
+        "Change the numbers of effects of artwork, or switch them off and on.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
+        for path in &p.effects {
+            object_of(tx.stage(), path)?;
+            let name = tx.stage().require_prim(path)?.value("match_name").cloned();
+            let def = name.as_ref().and_then(Value::as_str).and_then(effects::def);
+            if !p.params.is_empty() {
+                let def = def.ok_or_else(|| fail(format!("nobody knows the numbers of {path}")))?;
+                write(tx, path, def, &p.params)?;
+            }
+            if let Some(enabled) = p.enabled {
+                set(tx, path, "enabled", Value::Bool(enabled))?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub struct RemoveEffects;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RemoveEffectsParams {
+    pub effects: Vec<PrimPath>,
+}
+
+impl Command for RemoveEffects {
+    type Params = RemoveEffectsParams;
+    type Output = ();
+    const ID: &'static str = "art.remove_effects";
+    const TITLE: &'static str = "Remove Effects";
+    const DESCRIPTION: &'static str = "Take effects off artwork.";
+
+    fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<(), CommandError> {
+        for path in &p.effects {
+            object_of(tx.stage(), path)?;
+            art::delete(tx, path)?;
+        }
+        Ok(())
+    }
+}

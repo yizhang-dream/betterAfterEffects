@@ -1,0 +1,360 @@
+//! Effects of artwork: what is seen of an object is another than its outline, and that stays as it
+//! is. An effect is an `Effect` prim in the object's folder `effects`, the first one is done first.
+//! Its `match_name` is the name Illustrator has for it in its files, its parameters are
+//! `param:0001` … as [`Def`] counts them.
+//!
+//! Here are those that change outlines. Lengths are points of the drawing, whatever was done to the
+//! object: Illustrator scales an effect only when it is asked to.
+
+use bae_model::effect::param_attr;
+use bae_model::{PrimPath, PrimType, Stage, Value};
+use bae_vector::kurbo::{Affine, BezPath, Join, Point, Rect, Shape as _, Vec2};
+use bae_vector::operators;
+use bae_vector::scene::{DrawItem, VectorScene};
+
+/// The folder of an object's effects.
+pub const FOLDER: &str = "effects";
+
+/// What a parameter is in Illustrator's files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Real,
+    Int,
+    Flag,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Param {
+    pub id: u32,
+    /// Its key in Illustrator's files.
+    pub key: &'static str,
+    pub kind: Kind,
+    pub default: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Def {
+    /// Illustrator's name.
+    pub name: &'static str,
+    /// What the user reads.
+    pub title: &'static str,
+    pub params: &'static [Param],
+}
+
+const fn real(id: u32, key: &'static str, default: f64) -> Param {
+    Param {
+        id,
+        key,
+        kind: Kind::Real,
+        default,
+    }
+}
+
+const fn int(id: u32, key: &'static str, default: f64) -> Param {
+    Param {
+        id,
+        key,
+        kind: Kind::Int,
+        default,
+    }
+}
+
+const fn flag(id: u32, key: &'static str, default: bool) -> Param {
+    Param {
+        id,
+        key,
+        kind: Kind::Flag,
+        default: if default { 1.0 } else { 0.0 },
+    }
+}
+
+pub const ROUND_CORNERS: &str = "Adobe Round Corners";
+pub const PUCKER_BLOAT: &str = "Adobe Punk and Bloat";
+pub const ZIG_ZAG: &str = "Adobe Zigzag";
+pub const ROUGHEN: &str = "Adobe Roughen";
+pub const TWIST: &str = "Adobe Twirl";
+pub const OFFSET_PATH: &str = "Adobe Offset Path";
+pub const TRANSFORM: &str = "Adobe Transform";
+
+pub const ALL: &[Def] = &[
+    Def {
+        name: ROUND_CORNERS,
+        title: "Round Corners",
+        params: &[real(1, "radius", 10.0)],
+    },
+    Def {
+        name: PUCKER_BLOAT,
+        title: "Pucker & Bloat",
+        // (Percent; above 0 the anchors go to the middle.)
+        params: &[real(1, "d_factor", 0.0)],
+    },
+    Def {
+        name: ZIG_ZAG,
+        title: "Zig Zag",
+        params: &[
+            real(1, "amount", 10.0),
+            real(2, "ridges", 4.0),
+            real(3, "roundness", 0.0),
+            flag(4, "absoluteness", true),
+        ],
+    },
+    Def {
+        name: ROUGHEN,
+        title: "Roughen",
+        params: &[
+            real(1, "size", 5.0),
+            // (An inch.)
+            real(2, "detail", 10.0),
+            real(3, "roundness", 0.0),
+            flag(4, "absoluteness", false),
+        ],
+    },
+    Def {
+        name: TWIST,
+        title: "Twist",
+        params: &[real(1, "angle", 0.0)],
+    },
+    Def {
+        name: OFFSET_PATH,
+        title: "Offset Path",
+        params: &[
+            real(1, "ofst", 10.0),
+            // 0 round, 1 bevel, 2 miter.
+            int(2, "jntp", 2.0),
+            real(3, "mlim", 4.0),
+        ],
+    },
+    Def {
+        name: TRANSFORM,
+        title: "Transform",
+        params: &[
+            real(1, "scaleH_Percent", 100.0),
+            real(2, "scaleV_Percent", 100.0),
+            real(3, "moveH_Pts", 0.0),
+            // (Up.)
+            real(4, "moveV_Pts", 0.0),
+            // (Against the clock.)
+            real(5, "rotate_Degrees", 0.0),
+            int(6, "numCopies", 0.0),
+            // One of nine points, from the top left corner, 4 the middle.
+            int(7, "pinPoint", 4.0),
+            flag(8, "scaleLines", true),
+            flag(9, "transformObjects", true),
+            flag(10, "transformPatterns", true),
+            flag(11, "reflectX", false),
+            flag(12, "reflectY", false),
+        ],
+    },
+];
+
+pub fn def(name: &str) -> Option<&'static Def> {
+    ALL.iter().find(|def| def.name == name)
+}
+
+/// The effects of `art`, those too that nobody here knows.
+pub fn of(stage: &Stage, art: &PrimPath) -> Vec<PrimPath> {
+    let Ok(folder) = art.child(FOLDER) else {
+        return Vec::new();
+    };
+    stage.children_of_type(&folder, &PrimType::EFFECT)
+}
+
+/// An effect with its numbers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Set {
+    pub name: &'static str,
+    params: &'static [Param],
+    /// In the order of `params`.
+    pub values: Vec<f64>,
+}
+
+impl Set {
+    /// `None`: it is off, or nobody here knows it.
+    pub fn read(stage: &Stage, effect: &PrimPath) -> Option<Self> {
+        let view = stage.prim(effect)?;
+        let def = def(view.value("match_name")?.as_str()?)?;
+        if view.value("enabled") == Some(&Value::Bool(false)) {
+            return None;
+        }
+        let of = |param: &Param| match view.value(&param_attr(param.id)) {
+            Some(Value::Bool(on)) => f64::from(u8::from(*on)),
+            Some(value) => value.as_f64().unwrap_or(param.default),
+            None => param.default,
+        };
+        Some(Set {
+            name: def.name,
+            params: def.params,
+            values: def.params.iter().map(of).collect(),
+        })
+    }
+
+    fn get(&self, key: &str) -> f64 {
+        let at = self.params.iter().position(|p| p.key == key);
+        at.and_then(|i| self.values.get(i)).copied().unwrap_or(0.0)
+    }
+
+    fn on(&self, key: &str) -> bool {
+        self.get(key) != 0.0
+    }
+}
+
+/// All that are done to `art`, one after the other.
+pub fn sets(stage: &Stage, art: &PrimPath) -> Vec<Set> {
+    let all = of(stage, art).into_iter();
+    all.filter_map(|effect| Set::read(stage, &effect)).collect()
+}
+
+/// The outline of a path after those of `effects` that come before any other kind; how many these
+/// are. (Then it is painted: an outline on one side of it goes by the new one, a pattern stays.)
+pub fn outlined(mut path: BezPath, effects: &[Set]) -> (BezPath, usize) {
+    let count = effects.iter().take_while(|e| e.name != TRANSFORM).count();
+    for effect in &effects[..count] {
+        if path.is_empty() {
+            break;
+        }
+        path = outline(&path, effect, path.bounding_box());
+    }
+    (path, count)
+}
+
+/// What `items`, all of an object, are after `effects`: the lowest first, as they are drawn.
+pub fn done(mut items: Vec<DrawItem>, effects: &[Set]) -> Vec<DrawItem> {
+    for effect in effects {
+        let scene = VectorScene { items };
+        let area = scene.bounds(false);
+        items = scene.items;
+        let Some(area) = area else { break };
+        if effect.name == TRANSFORM {
+            items = transformed(&items, effect, area);
+            continue;
+        }
+        let change = |path: &BezPath| outline(path, effect, area);
+        items.iter_mut().for_each(|item| reshape(item, &change));
+    }
+    items
+}
+
+/// One outline of something that covers `area`.
+fn outline(path: &BezPath, effect: &Set, area: Rect) -> BezPath {
+    // (Of something that is 200 by 50 a size of 10 % is 10, as of one of 100 by 100.)
+    let relative = (area.width() * area.height()).sqrt() / 100.0;
+    let size = |key: &str| match effect.on("absoluteness") {
+        true => effect.get(key),
+        false => effect.get(key) * relative,
+    };
+    let smooth = effect.get("roundness") > 0.5;
+    match effect.name {
+        ROUND_CORNERS => operators::rounded(path, effect.get("radius")),
+        PUCKER_BLOAT => operators::puckered(path, effect.get("d_factor"), area.center()),
+        ZIG_ZAG => operators::zigzagged(path, size("amount"), effect.get("ridges"), smooth),
+        ROUGHEN => {
+            let size = size("size");
+            let detail = effect.get("detail");
+            let more = |long: f64| (long / 72.0 * detail - 1.0).max(0.0);
+            operators::roughened(path, more, smooth, |i| size * noise(i))
+        }
+        TWIST => operators::twisted(path, effect.get("angle"), area),
+        OFFSET_PATH => bae_vector::Offset {
+            amount: effect.get("ofst"),
+            join: match effect.get("jntp") as i64 {
+                0 => Join::Round,
+                1 => Join::Bevel,
+                _ => Join::Miter,
+            },
+            miter_limit: effect.get("mlim").max(1.0),
+            copies: 1.0,
+            copy_offset: 1.0,
+        }
+        .apply(path),
+        _ => path.clone(),
+    }
+}
+
+/// From -1 to 1, the same for the same `i`. (Illustrator's are others: it draws them by chance.)
+fn noise(i: usize) -> f64 {
+    let mut x = (i as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    let x = (x ^ (x >> 31)) >> 11;
+    x as f64 / (1u64 << 52) as f64 - 1.0
+}
+
+/// Has every outline in `item` be another; `change` is asked in the coordinates of all of them.
+fn reshape(item: &mut DrawItem, change: &impl Fn(&BezPath) -> BezPath) {
+    let within = |path: &BezPath, to: Affine| -> BezPath {
+        let back = to.inverse();
+        match back.is_finite() {
+            true => back * change(&(to * path)),
+            false => path.clone(),
+        }
+    };
+    match item {
+        DrawItem::Fill(f) => f.path = within(&f.path, f.transform),
+        DrawItem::Stroke(s) => s.path = within(&s.path, s.transform),
+        DrawItem::Image(_) => {}
+        DrawItem::Layer(l) => {
+            l.items.iter_mut().for_each(|i| reshape(i, change));
+            if let Some(clip) = &mut l.clip {
+                clip.path = within(&clip.path, clip.transform);
+            }
+        }
+    }
+}
+
+/// The Transform effect: it and its copies, each what is done to the one before it, the first on
+/// top.
+fn transformed(items: &[DrawItem], effect: &Set, area: Rect) -> Vec<DrawItem> {
+    let pin = (effect.get("pinPoint") as i64).clamp(0, 8);
+    let pin = Point::new(
+        area.x0 + area.width() * (pin % 3) as f64 / 2.0,
+        area.y0 + area.height() * (pin / 3) as f64 / 2.0,
+    );
+    let turned = |key: &str| if effect.on(key) { -1.0 } else { 1.0 };
+    let scale = Vec2::new(
+        effect.get("scaleH_Percent") / 100.0 * turned("reflectX"),
+        effect.get("scaleV_Percent") / 100.0 * turned("reflectY"),
+    );
+    let by = Vec2::new(effect.get("moveH_Pts"), -effect.get("moveV_Pts"));
+    let once = Affine::translate(pin.to_vec2() + by)
+        * Affine::rotate(-effect.get("rotate_Degrees").to_radians())
+        * Affine::scale_non_uniform(scale.x, scale.y)
+        * Affine::translate(-pin.to_vec2());
+    let copies = (effect.get("numCopies") as i64).clamp(0, 1000) as usize;
+    // (Without copies it is moved itself.)
+    let (first, last) = if copies == 0 { (1, 1) } else { (0, copies) };
+    let mut to = Affine::IDENTITY;
+    let mut all = Vec::with_capacity(last + 1);
+    for i in 0..=last {
+        if i > 0 {
+            to = once * to;
+        }
+        if i >= first {
+            let mut one = items.to_vec();
+            for item in &mut one {
+                place(item, to, effect.on("scaleLines"));
+            }
+            all.push(one);
+        }
+    }
+    all.into_iter().rev().flatten().collect()
+}
+
+/// Moves `item`; `lines`: its strokes are scaled with it.
+fn place(item: &mut DrawItem, by: Affine, lines: bool) {
+    match item {
+        DrawItem::Stroke(s) if !lines => {
+            // As wide as before, on another outline.
+            let back = s.transform.inverse();
+            s.path = back * (by * (s.transform * &s.path));
+        }
+        DrawItem::Layer(l) => {
+            l.items.iter_mut().for_each(|i| place(i, by, lines));
+            if let Some(clip) = &mut l.clip {
+                clip.transform = by * clip.transform;
+            }
+            let mask = l.mask.iter_mut().flat_map(|m| &mut m.items);
+            mask.for_each(|i| place(i, by, lines));
+        }
+        item => crate::scene::place_item(item, by),
+    }
+}

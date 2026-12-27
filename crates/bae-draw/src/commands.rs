@@ -8,6 +8,7 @@ mod builder;
 mod colors;
 mod cut;
 mod drawing;
+mod effect;
 mod guides;
 mod live;
 mod look;
@@ -72,6 +73,9 @@ pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     to.register(align::AlignArt)?;
     to.register(look::SetLook)?;
     to.register(colors::EditColors)?;
+    to.register(effect::AddEffect)?;
+    to.register(effect::SetEffect)?;
+    to.register(effect::RemoveEffects)?;
     to.register(live::SetShape)?;
     to.register(path::SetPath)?;
     to.register(points::DeletePoints)?;

@@ -15,7 +15,7 @@ use bae_vector::{
 
 use crate::place::{self, Placed};
 use crate::query::Shown;
-use crate::{look, query, shape, swatches};
+use crate::{effects, look, query, shape, swatches};
 
 /// What this crate cannot make itself: letters need fonts, pictures their files. Where there is
 /// `None`, nothing is drawn.
@@ -109,6 +109,9 @@ impl<'s> Painter<'s> {
         }
         let own = to * Placed::of(&view).matrix();
         let is = |t: &PrimType| view.is_a(t);
+        let effects = effects::sets(self.stage, art);
+        // How many of them it was drawn with already.
+        let mut done = 0;
         let mut items = if is(&PrimType::ART_GROUP) || is(&PrimType::ART_LAYER) {
             let items = self.group(art, &view, own, deep);
             match is_live_paint(&view) {
@@ -118,7 +121,11 @@ impl<'s> Painter<'s> {
         } else if is(&PrimType::ART_PATH) {
             let outline = shape::outline(&view);
             let path = outline.map(|o| linear(own) * place::bez_path(&o));
-            path.map_or(Vec::new(), |path| self.looks(&view, &path, own, None))
+            let path = path.map(|path| effects::outlined(path, &effects));
+            path.map_or(Vec::new(), |(path, count)| {
+                done = count;
+                self.looks(&view, &path, own, None)
+            })
         } else if is(&PrimType::ART_TEXT) {
             self.text(art, &view, own)
         } else if is(&PrimType::ART_IMAGE) {
@@ -130,6 +137,7 @@ impl<'s> Painter<'s> {
         } else {
             Vec::new()
         };
+        items = effects::done(items, &effects[done..]);
         if let Some(mask) = query::mask(self.stage, art) {
             items = self.masked(&mask, items, own, deep);
         }
@@ -729,7 +737,7 @@ fn whole(
     vec![DrawItem::Layer(LayerDraw::new(opacity, blend, items))]
 }
 
-fn place_item(item: &mut DrawItem, by: Affine) {
+pub(crate) fn place_item(item: &mut DrawItem, by: Affine) {
     match item {
         DrawItem::Fill(f) => f.transform = by * f.transform,
         DrawItem::Stroke(s) => s.transform = by * s.transform,
