@@ -4290,3 +4290,47 @@ fn scripts_read_motion_trackers() {
         ]))
     );
 }
+
+/// MEASURE (temporary)
+#[test]
+fn tmp_measure_many_keyframes() {
+    for n in [1000, 2000, 4000, 10800] {
+        for (name, body) in [
+            ("setValuesAtTimes slider", "p.setValuesAtTimes(ts, vs);"),
+            ("setValueAtTime slider", "for (var i = 0; i < N; i++) p.setValueAtTime(ts[i], vs[i]);"),
+            ("addKey slider", "for (var i = 0; i < N; i++) p.addKey(ts[i]);"),
+            ("setValuesAtTimes position", "q.setValuesAtTimes(ts, ps);"),
+        ] {
+            let mut fx = Fx::new();
+            let source = format!(
+                "var N = {n}, c = app.project.items.addComp('C', 100, 100, 1, 200, 60), s = c.layers.addSolid([1, 1, 1], 'S', 10, 10, 1);
+                var p = s.rotation, q = s.position, ts = [], vs = [], ps = [];
+                for (var i = 0; i < N; i++) {{ ts.push(i / 60); vs.push(i % 90); ps.push([i % 90, i % 70]); }}
+                {body} [p.numKeys, q.numKeys]"
+            );
+            let start = std::time::Instant::now();
+            let r = fx.script(&source, json!({"time_limit": 120.0}));
+            let took = start.elapsed().as_secs_f64();
+            println!("MEASURED {n:>6} {name:<28} {took:>8.3} s {:?} {}", r.error.map(|e| e.chars().take(40).collect::<String>()), r.result);
+            if took > 40.0 { println!("MEASURED (no longer ones of {name})"); }
+        }
+    }
+    // What one more keyframe costs where there are 10,000.
+    let mut fx = Fx::new();
+    fx.ok("var c = app.project.items.addComp('C', 100, 100, 1, 200, 60); c.layers.addSolid([1, 1, 1], 'S', 10, 10, 1); 1");
+    let comp = fx.comps().pop().unwrap();
+    let layer = query::comp_layers(&fx.stage, &comp).remove(0);
+    let mut spec = bae_model::AttrSpec::default();
+    for i in 0..10_000 { spec.keyframes.insert(Time(SEC / 60 * i), bae_model::Keyframe::linear(Value::Float((i % 90) as f64))); }
+    let author = fx.author.clone();
+    let set = |spec: bae_model::AttrSpec| bae_model::Op::SetAttr { path: layer.clone(), attr: "transform:rotation".into(), spec: Some(spec) };
+    fx.stage.transact(&author, "x", |tx| tx.apply(set(spec.clone()))).unwrap();
+    let ms = |f: &mut dyn FnMut(i64)| { let s = std::time::Instant::now(); for i in 0..20 { f(i); } s.elapsed().as_secs_f64() * 50.0 };
+    println!("MEASURED copy of the attribute: {:.3} ms", ms(&mut |_| { std::hint::black_box(spec.clone()); }));
+    fx.stage.transact(&author, "y", |tx| {
+        let whole = ms(&mut |i| { let mut s = spec.clone(); s.keyframes.insert(Time(SEC * 180 + i), bae_model::Keyframe::linear(Value::Float(1.0))); tx.apply(set(s)).unwrap(); });
+        let one = ms(&mut |i| { tx.apply(bae_model::Op::SetKeyframe { path: layer.clone(), attr: "transform:rotation".into(), time: Time(SEC * 190 + i), keyframe: bae_model::Keyframe::linear(Value::Float(1.0)) }).unwrap(); });
+        println!("MEASURED copy and write the attribute: {whole:.3} ms, write one keyframe: {one:.3} ms");
+        Ok::<_, bae_model::ModelError>(())
+    }).unwrap();
+}
