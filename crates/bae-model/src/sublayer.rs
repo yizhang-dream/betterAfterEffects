@@ -1465,10 +1465,9 @@ impl Sublayer {
             Op::SetAttr { spec, .. } => spec.is_some(),
             _ => false,
         };
-        let path = revert
-            .node
-            .filter(|_| says)
-            .and_then(|id| self.node_path(id))?;
+        let node = revert.node.filter(|_| says)?;
+        let node = self.whose.stands_for(node).unwrap_or(node);
+        let path = self.node_path(node)?;
         let attr = attr_of(op)?;
         let silent = self.attr(path, attr).is_none();
         silent.then(|| (path.clone(), attr))

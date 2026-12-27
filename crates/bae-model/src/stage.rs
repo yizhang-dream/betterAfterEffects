@@ -1230,6 +1230,14 @@ impl Stage {
         Some(EditNote::Left { path, attr, by })
     }
 
+    /// Whether the prim `edit` is of is made in `sublayer`.
+    fn is_made(&self, sublayer: &SublayerId, edit: &Revert) -> bool {
+        let layer = &self.sublayers[sublayer];
+        let path = edit.node().and_then(|node| layer.node_path(node));
+        let spec = path.and_then(|path| layer.spec(path));
+        spec.is_some_and(|spec| spec.specifier == Specifier::Def)
+    }
+
     /// The prim, in another sublayer, that what `edit` takes away of `sublayer`
     /// is about: a prim may move while there is nothing about it here.
     fn about(&self, sublayer: &SublayerId, edit: &Revert) -> Option<(SublayerId, loro::TreeID)> {
@@ -1276,18 +1284,13 @@ impl Stage {
         }
     }
 
-    /// The prim at `from` went to `to` in one sublayer: what others say about it,
-    /// written since it was at `from`, goes along, as in the step that moved it.
-    fn go_along(
-        &mut self,
-        except: &[SublayerId],
-        from: &PrimPath,
-        to: &PrimPath,
-        done: &mut Reverted,
-    ) {
+    /// The prim at `from` went to `to` in the sublayer it is made in: what the
+    /// others say about it goes along, as in the step that moved it.
+    fn go_along(&mut self, from: &PrimPath, to: &PrimPath, done: &mut Reverted) {
         for id in self.stack.clone() {
             let layer = self.sublayers.get_mut(&id).expect("in the stack");
-            if except.contains(&id) || !layer.has_spec(from) || layer.has_spec(to) {
+            let made = |s: &PrimSpec| s.specifier == Specifier::Def;
+            if layer.spec(from).is_none_or(made) || layer.has_spec(to) {
                 continue;
             }
             if let Some(parent) = to.parent() {
@@ -1327,16 +1330,26 @@ impl Stage {
     ) -> Reverted {
         let mut done = Reverted::default();
         let stays = seen.map(|_| self.stays(&edits, author));
-        // Where the step moved each prim itself.
-        let moves = |(id, edit): &(SublayerId, Revert)| Some((edit.moves()?, id.clone()));
-        let moves: Vec<(PrimPath, SublayerId)> = match seen {
+        // The prims the step moved or renamed, where they are made: what is said
+        // about them elsewhere follows them ([`Self::go_along`]).
+        let moves = |(id, edit): &(SublayerId, Revert)| {
+            let node = self.sublayers.get(id)?.node_path(edit.node()?)?;
+            let made = self.sublayers[id].spec(node)?.specifier == Specifier::Def;
+            edit.moves().filter(|_| made)
+        };
+        let moves: FxHashSet<PrimPath> = match seen {
             Some(_) => edits.iter().filter_map(moves).collect(),
-            None => Vec::new(),
+            None => FxHashSet::default(),
         };
         let none = Stays::default();
         let mut emptied = FxHashMap::<SublayerId, FxHashSet<PrimPath>>::default();
         for (sublayer, edit) in edits {
             if !self.sublayers.contains_key(&sublayer) {
+                continue;
+            }
+            if edit.moves().is_some_and(|from| moves.contains(&from))
+                && !self.is_made(&sublayer, &edit)
+            {
                 continue;
             }
             if let Some(note) = seen.and_then(|seen| self.hides(author, (&sublayer, &edit), seen)) {
@@ -1377,12 +1390,8 @@ impl Stage {
                 let went = went.map(|(from, to)| (from.clone(), to.clone()));
                 done.changes.extend(reverted.changes);
                 done.back.push((sublayer, back));
-                if let (Some((from, to)), Some(step)) =
-                    (went, edit.moves().filter(|_| seen.is_some()))
-                {
-                    let with = moves.iter().filter(|(path, _)| *path == step);
-                    let with: Vec<_> = with.map(|(_, id)| id.clone()).collect();
-                    self.go_along(&with, &from, &to, &mut done);
+                if let Some((from, to)) = went.filter(|_| seen.is_some()) {
+                    self.go_along(&from, &to, &mut done);
                 }
             }
         }
