@@ -1,0 +1,51 @@
+name: tmp slow linux
+on: { push: { branches: ['tmp/slow-lin-all'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/slow-lin-all', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, RUST_BACKTRACE: 1, CARGO_PROFILE_DEV_DEBUG: line-tables-only }
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-lin, save-if: true, cache-on-failure: true }
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq libasound2-dev libudev-dev libxkbcommon-dev libwayland-dev libgtk-3-dev libxdo-dev libfontconfig1-dev mesa-vulkan-drivers > /dev/null || true
+      - name: run
+        run: |
+          mkdir -p $HOME/r; : > $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked -p bae-model --lib value
+          Q
+          ( cargo test --locked -p bae-model --lib value ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked -p bae-interop-psd
+          Q
+          ( cargo test --locked -p bae-interop-psd ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo clippy --locked --workspace --all-targets --keep-going --message-format short
+          Q
+          ( cargo clippy --locked --workspace --all-targets --keep-going --message-format short ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked -p bae --test without_a_window
+          Q
+          ( cargo test --locked -p bae --test without_a_window ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked -p bae-interop-ae
+          Q
+          ( cargo test --locked -p bae-interop-ae ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked -p bae-anim --test puppet --test camera_points
+          Q
+          ( cargo test --locked -p bae-anim --test puppet --test camera_points ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked -p bae-motion --test camera_points
+          Q
+          ( cargo test --locked -p bae-motion --test camera_points ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          echo DONE >> $HOME/r/log.txt; tail -60 $HOME/r/log.txt
+      - name: result
+        if: always()
+        run: |
+          cd $HOME/r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-all
