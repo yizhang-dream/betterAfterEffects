@@ -639,3 +639,66 @@ fn camera_search_reaches_fast_motion_on_a_portrait_plate() {
         );
     }
 }
+
+/// A shot that is measured again has the same points: also where they crowd, in a picture that
+/// gets smaller, and some of them have to go.
+#[test]
+fn the_same_shot_has_the_same_points_each_time() {
+    let _alone = alone();
+    let Some(gpu) = shared_context() else {
+        return;
+    };
+    let tracker = super::features::Features::new(gpu.device());
+    let size = [640u32, 360];
+    let plate = |frame: u32| {
+        let smaller = 1. + 0.1 * f64::from(frame);
+        let cell = |v: u32, middle: u32| {
+            ((f64::from(v) - f64::from(middle)) * smaller / 6. + 10_000.) as u32
+        };
+        let mut pixels = Vec::new();
+        for y in 0..size[1] {
+            for x in 0..size[0] {
+                let seed =
+                    cell(x, 320).wrapping_mul(747796405) ^ cell(y, 180).wrapping_mul(2891336453);
+                let v = ((seed ^ (seed >> 15)).wrapping_mul(2246822519) >> 24) as u8;
+                pixels.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        create_texture_with_data(
+            &gpu,
+            &wgpu::TextureDescriptor {
+                label: Some("Shrinking plate"),
+                size: wgpu::Extent3d {
+                    width: size[0],
+                    height: size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            &pixels,
+        )
+        .unwrap()
+    };
+    let frames: Vec<_> = (0..8).map(plate).collect();
+    let measure = || {
+        let mut shot = tracker.start(&gpu, size, false);
+        let mut found = Vec::new();
+        found.extend(frames.iter().filter_map(|f| shot.push(f).unwrap()));
+        while let Some(last) = shot.next().unwrap() {
+            found.push(last);
+        }
+        let point = |s: &bae_motion::camera_track::Sample| (s.id, s.pixel.map(f32::to_bits));
+        let points = |f: &Vec<_>| f.iter().map(point).collect::<Vec<_>>();
+        found.iter().map(points).collect::<Vec<_>>()
+    };
+    let first = measure();
+    assert!(first[7].len() > 200, "{}", first[7].len());
+    for again in 1..4 {
+        assert!(measure() == first, "time {again}");
+    }
+}

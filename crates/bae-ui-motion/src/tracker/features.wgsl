@@ -587,8 +587,8 @@ fn follow(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_in
         t.at = at;
         t.texel = size;
         if inside(at, 8.)
-            && textureSampleLevel(now, linear, at / p.size, 0.).y > 0.99
-            && atomicAdd(&cells[cell_of(at)], 1u) < 4u {
+            && textureSampleLevel(now, linear, at / p.size, 0.).y > 0.99 {
+            atomicAdd(&cells[cell_of(at)], 1u);
             // It changed too much for its anchor: go on from what it looks
             // like now.
             t.state = select(ALIVE, NEW, fine && t.missed > 3u);
@@ -709,6 +709,19 @@ const PLAIN = 0.0005;
 @compute @workgroup_size(1)
 fn assign() {
     let count = p.grid.x * p.grid.y;
+    // Four in a cell are enough. Which of them stay is decided here, one after the other: by the
+    // order the GPU came to them the same shot would give other cameras each time.
+    for (var last = p.slots; last > 0u; last--) {
+        let one = last - 1u;
+        if tracks[one].state == FREE {
+            continue;
+        }
+        let cell = cell_of(tracks[one].at);
+        if atomicLoad(&cells[cell]) > 4u {
+            atomicSub(&cells[cell], 1u);
+            tracks[one].state = FREE;
+        }
+    }
     var slot = 0u;
     for (var cell = 0u; cell < count; cell++) {
         if corners[cell].z < PLAIN {
