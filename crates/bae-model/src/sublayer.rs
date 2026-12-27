@@ -1295,7 +1295,7 @@ impl Sublayer {
     }
 
     /// `op` set what was there already, by somebody else: it is `me`'s now.
-    fn claim(&mut self, op: &Op, me: &AuthorId) -> Result<Option<Mark>> {
+    fn claim(&self, op: &Op, me: &AuthorId) -> Result<Option<Mark>> {
         let part = match op {
             Op::SetValue { .. } => Part::Value,
             Op::SetExpression { .. } => Part::Expression,
@@ -1760,15 +1760,9 @@ impl Sublayer {
         self.whose.revive(write, was);
         self.own_deletes.by_node.remove(&id);
         self.loosened.insert(parent);
-        let mut changes = self.reread(Touched {
-            parents: [parent].into_iter().collect(),
-            ..Touched::default()
-        });
-        let is = self.node_path(id).cloned().unwrap_or(is);
-        changes.retain(|c| match c {
-            Change::PrimCreated { path } => *path == is || !is.is_prefix_of(path),
-            _ => true,
-        });
+        self.kids.entry(parent).or_default().insert(at, id);
+        self.read_back(id, is.clone());
+        let changes = vec![Change::PrimCreated { path: is.clone() }];
         let back = Revert {
             act: Act::Do(Op::DeletePrim { path: is }),
             node: Some(id),
@@ -1785,6 +1779,31 @@ impl Sublayer {
             left: None,
             changes,
         })
+    }
+
+    /// Reads the prim `id`, there again at `path`, and what is in it.
+    fn read_back(&mut self, id: TreeID, path: PrimPath) {
+        let mut next = std::collections::VecDeque::from([(id, path, true)]);
+        // (Siblings in their order: of two of one name the first has it.)
+        while let Some((id, path, itself)) = next.pop_front() {
+            let Ok(meta) = self.tree.get_meta(id) else {
+                continue;
+            };
+            let (name, spec) = read_spec(&meta);
+            let path = match itself {
+                true => path,
+                false => child_path(&path, &name, id, |p| self.by_path.contains_key(p)),
+            };
+            if named_apart(path.name(), id) {
+                self.twins.insert(id);
+            }
+            self.may_refer |= !spec.references.is_empty();
+            self.by_path.insert(path.clone(), id);
+            self.read_children(TreeParentId::Node(id));
+            let within = self.child_ids(TreeParentId::Node(id)).iter();
+            next.extend(within.map(|child| (*child, path.clone(), false)));
+            self.nodes.insert(id, Arc::new(Node { path, spec }));
+        }
     }
 
     /// The prim a step moved, renamed or both is where it was, and called so.
