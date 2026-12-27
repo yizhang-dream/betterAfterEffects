@@ -24,6 +24,7 @@ pub struct Menus {
 /// A line of it.
 struct Line {
     path: Vec<&'static str>,
+    path_zh: Vec<&'static str>,
     levels: Vec<MenuPos>,
     part: &'static Part,
 }
@@ -60,9 +61,6 @@ impl Menus {
 
     /// The menu items, by the ids they are registered with.
     pub fn items(&self) -> Vec<(String, MenuItemSpec)> {
-        let menus = self.tables.get(self.id).into_iter().flat_map(|w| &w.parts);
-        let menus: Vec<Names> = menus.map(|menu| menu.name).collect();
-        let zh = |en: &str| menus.iter().find(|m| m.en == en).map(|m| m.zh.to_owned());
         let lines = self.lines().into_iter();
         let item = |(i, line): (usize, Line)| {
             let part = line.part;
@@ -72,7 +70,7 @@ impl Menus {
                 .at(line.levels)
                 .workspace(self.workspace);
             item.title_zh = Some(part.name.zh.to_owned());
-            item.menu_zh = line.path.first().and_then(|top| zh(top));
+            item.path_zh = line.path_zh.iter().map(|zh| (*zh).to_owned()).collect();
             let item = match part.kind {
                 Kind::Item => item.needs_handler(),
                 // A title over the lines under it.
@@ -161,13 +159,17 @@ impl Menus {
 }
 
 /// The lines of `menu` and of those in it.
-fn go(menu: &'static Part, path: &[&'static str], above: &[MenuPos], out: &mut Vec<Line>) {
+fn go(menu: &'static Part, path: &[Names], above: &[MenuPos], out: &mut Vec<Line>) {
     let mut path = path.to_vec();
-    path.push(menu.name.en);
+    path.push(menu.name);
     let mut group = 0;
     let mut line = |part: &'static Part, levels: Vec<MenuPos>| {
-        let path = path.clone();
-        out.push(Line { path, levels, part });
+        out.push(Line {
+            path: path.iter().map(|name| name.en).collect(),
+            path_zh: path.iter().map(|name| name.zh).collect(),
+            levels,
+            part,
+        });
     };
     let mut inside = Vec::new();
     let system = match cfg!(target_os = "macos") {
