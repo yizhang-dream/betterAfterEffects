@@ -11,6 +11,21 @@ use bae_ui::i18n::{self, Lang};
 pub const LANG_ENV: &str = "BAE_LANG";
 
 const ZH: &[(&str, &str)] = &[
+    ("Import AE Workspaces", "导入 AE 工作区"),
+    (
+        "There are no After Effects workspaces on this computer. Choose a workspace file (UserWorkspace.xml) from another one.",
+        "这台电脑上没有 After Effects 存过的工作区。可以选一个从别的电脑拷来的工作区文件（UserWorkspace.xml）。",
+    ),
+    ("Choose File...", "选择文件..."),
+    ("After Effects Workspace", "After Effects 工作区"),
+    (
+        "Not an After Effects workspace: {files}.",
+        "不是 After Effects 的工作区文件：{files}。",
+    ),
+    (
+        "Imported. BAE does not have these panels, so they were left out: {panels}.",
+        "已导入。这些面板 BAE 里没有，没放进去：{panels}。",
+    ),
     (
         "The effect or its layer was deleted. Plug-in changes were not applied.",
         "效果或所在图层已删除，未写入插件窗口里的修改。",

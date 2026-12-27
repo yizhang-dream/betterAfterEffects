@@ -45,6 +45,8 @@ bae-sync = { workspace = true, features = ["hub"] }
 # Window > Version History, File > Save Version...
 bae-ui-collab.workspace = true
 bae-interop-ae.workspace = true
+# After Effects' workspace files (already in the tree via bae-cep).
+roxmltree = "0.21.2"
 bae-text = { workspace = true, features = ["render"] }
 # Illustrator / PDF footage drawn as vectors.
 bae-interop-ai = { workspace = true, features = ["render"] }

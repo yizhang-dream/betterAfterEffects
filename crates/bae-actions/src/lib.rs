@@ -109,6 +109,8 @@ pub mod ids {
     pub const ASSIGN_WORKSPACE_SHORTCUT: &str = "workspace.assign_shortcut";
     /// Open the Edit Workspaces dialog (reorder, hide, delete).
     pub const EDIT_WORKSPACES: &str = "workspace.edit";
+    /// Open the dialog that takes over After Effects' workspaces.
+    pub const IMPORT_AE_WORKSPACES: &str = "workspace.import_ae";
     /// Open (or focus) a panel; params `{"id": "<panel id>"}`.
     pub const OPEN_PANEL: &str = "window.panel";
     /// Close the focused panel.
