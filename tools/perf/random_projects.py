@@ -5,7 +5,7 @@
         [--runner <bae-aex-runner>] [--films <folder>] [--minutes 30] [--jobs 4]
         [--from 1] [--steps 45] [--plugins half|all|none]
 
-The test binary is what `cargo test -p bae --bin bae --no-run` names (see
+The test binary is what `cargo test -p bae-shell --lib --no-run` names (see
 apps/bae/src/acceptance/random_projects.rs). Whoever crashes or hangs costs its own
 process only. Projects with plug-ins run one at a time, and on macOS whatever takes more
 than --memory is ended and said (two plug-ins took 54 GB once, and the Mac with them). A failure is repeated with fewer and fewer of its steps, as long as the

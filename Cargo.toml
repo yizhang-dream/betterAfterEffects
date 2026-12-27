@@ -83,6 +83,7 @@ bae-agent = { path = "crates/bae-agent" }
 bae-media = { path = "crates/bae-media" }
 bae-sync = { path = "crates/bae-sync" }
 bae-ui-collab = { path = "crates/bae-ui-collab" }
+bae-shell = { path = "crates/bae-shell" }
 bae-render = { path = "crates/bae-render", default-features = false }
 bae-update = { path = "crates/bae-update" }
 bae-ui = { path = "crates/bae-ui" }
@@ -347,6 +348,10 @@ incremental = false
 [profile.release.package.bae]
 opt-level = 2
 strip = true
+# BAE's windows, files, documents and command line (apps/bae/src). `bae` itself is only its
+# `main`: its level is that of the last optimization, of the whole program.
+[profile.release.package.bae-shell]
+opt-level = "s"
 [profile.release.package.bae-ui]
 opt-level = "s"
 [profile.release.package.bae-agent]
@@ -376,6 +381,12 @@ opt-level = "s"
 [profile.release.package.bae-actions]
 opt-level = "s"
 [profile.release.package.bae-import]
+opt-level = "s"
+# What was in bae-ui-motion and in apps/bae: reading and saving projects, the tables of menus
+# and effects.
+[profile.release.package.bae-host]
+opt-level = "s"
+[profile.release.package.bae-catalog]
 opt-level = "s"
 # AE plug-ins: which there are, their dialogs, what each frame hands them. The pixels are
 # moved by the GPU and drawn by the plug-in, in a process of its own.
