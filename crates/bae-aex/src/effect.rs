@@ -2098,7 +2098,7 @@ impl AexEffect {
     /// What the plug-in keeps of the effect besides its parameters.
     fn kept(params: &EffectParams<'_>) -> Kept {
         match params.value(bae_model::effect::STATE_PARAM) {
-            Some(Value::Bytes(data)) => Kept::new(data.clone()),
+            Some(Value::Bytes(data)) => Kept::new(data.to_vec()),
             _ => Kept::default(),
         }
     }
@@ -5412,7 +5412,7 @@ mod tests {
         };
         let keys = |hold: bool| {
             let key = |time: f64, value: u8| {
-                let mut keyframe = Keyframe::linear(bae_model::Value::Bytes(vec![value]));
+                let mut keyframe = Keyframe::linear(bae_model::Value::Bytes(vec![value].into()));
                 if hold {
                     keyframe.interp_out = Interpolation::Hold;
                 }

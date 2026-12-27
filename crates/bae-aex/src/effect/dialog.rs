@@ -444,7 +444,7 @@ impl AexEffect {
                 attr: STATE_ATTR.to_owned(),
                 name: self.def.name.clone(),
                 before: source.attr(STATE_ATTR).cloned(),
-                value: Value::Bytes(data),
+                value: Value::Bytes(data.into()),
             });
         }
         let mut controls = ParamControls::new();
@@ -634,7 +634,7 @@ pub fn run(
     };
     let mut context = fx.context(&params);
     if let Some(Value::Bytes(kept)) = stage.prim(&effect).and_then(|p| p.value(STATE_ATTR)) {
-        context.kept = Kept::new(kept.clone());
+        context.kept = Kept::new(kept.to_vec());
     }
     let dialog = Dialog {
         action,

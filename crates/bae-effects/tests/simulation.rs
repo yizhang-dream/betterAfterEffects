@@ -776,7 +776,7 @@ fn state(first: u8, map: fn(usize) -> f32) -> (u32, Value) {
     state[0] = first;
     state.extend((0..257).flat_map(|i| map(i).to_le_bytes()));
     state.extend([0; 300]);
-    (STATE_PARAM, Value::Bytes(state))
+    (STATE_PARAM, Value::Bytes(state.into()))
 }
 
 /// Its Opacity Map is in what AE's plug-in keeps of it, not in its parameters.

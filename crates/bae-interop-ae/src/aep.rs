@@ -625,7 +625,7 @@ fn footage(item: &Chunk<'_>) -> Option<Footage> {
     let placeholder = kind.iter().all(|b| *b == 0) && file.is_none();
     let alphabetical = file.as_ref().is_some_and(|f| f.alphabetical);
     let kept = (alphabetical || file.is_none() && !placeholder)
-        .then(|| pard::deflate(pin.data).map(Value::Bytes))
+        .then(|| pard::deflate(pin.data).map(|b| Value::Bytes(b.into())))
         .flatten();
     // Movies: frames / rate, and the rate as 16.16 (stills: 0).
     let duration = sspc.ratio(38, 42).filter(|d| *d > 0.0 && !alphabetical);
@@ -3598,7 +3598,7 @@ impl Effects<'_> {
         }
         // What the plug-in keeps besides its parameters: written back as it is.
         if let Some(state) = sspc.child(b"sdat").filter(|s| !s.data.is_empty()) {
-            let state = Value::Bytes(state.data.to_vec());
+            let state = Value::Bytes(state.data.to_vec().into());
             set(&mut spec, bae_model::effect::STATE_ATTR, state);
         }
         let enabled = group
@@ -3724,7 +3724,7 @@ impl Effects<'_> {
         let decode = |d: &[u8]| -> Option<Value> {
             match mn {
                 "ADBE Easy Levels-0002" if !d.starts_with(&LEVELS_DATA) => {
-                    Some(Value::Bytes(d.to_vec()))
+                    Some(Value::Bytes(d.to_vec().into()))
                 }
                 "ADBE Easy Levels2-0002" | "ADBE Easy Levels-0002" => {
                     levels(d).map(|b| Value::FloatList(b.into_iter().flatten().collect()))
@@ -3741,7 +3741,7 @@ impl Effects<'_> {
                             .collect(),
                     )
                 }),
-                _ => Some(Value::Bytes(d.to_vec())),
+                _ => Some(Value::Bytes(d.to_vec().into())),
             }
         };
         let values: Vec<Option<Value>> = blocks.iter().map(|d| decode(d)).collect();
@@ -3778,8 +3778,8 @@ impl Effects<'_> {
             }
             "ADBE MESH WARP-0004" => match mesh_warp::grid(data) {
                 Some(grid) => {
-                    set(spec, "param:0004", Value::Bytes(grid));
-                    set(spec, mesh_warp::AS_READ, Value::Bytes(data.to_vec()));
+                    set(spec, "param:0004", Value::Bytes(grid.into()));
+                    set(spec, mesh_warp::AS_READ, Value::Bytes(data.to_vec().into()));
                 }
                 None => unsupported(report, path, Some(mn), NOT_READ_YET),
             },
@@ -3798,7 +3798,7 @@ impl Effects<'_> {
             // `shown::show`.
             // (Of the obsolete Levels only what starts as the new one's.)
             "ADBE Easy Levels-0002" if !data.starts_with(&LEVELS_DATA) => {
-                set(spec, "param:0002", Value::Bytes(data.to_vec()));
+                set(spec, "param:0002", Value::Bytes(data.to_vec().into()));
             }
             "ADBE Easy Levels2-0002" | "ADBE Easy Levels-0002" => match levels(data) {
                 Some(blocks) => set(
@@ -3828,7 +3828,7 @@ impl Effects<'_> {
             // Another effect's data (an AE plug-in's, such as Mocha AE's
             // tracks) as the plug-in flattened it, for the plug-in.
             _ => match param_key(mn) {
-                Some((_, key)) => set(spec, &key, Value::Bytes(data.to_vec())),
+                Some((_, key)) => set(spec, &key, Value::Bytes(data.to_vec().into())),
                 None => unsupported(report, path, Some(mn), NOT_READ_YET),
             },
         }

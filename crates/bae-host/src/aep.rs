@@ -1598,7 +1598,9 @@ mod tests {
             let rest = "0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1";
             format!("LUT_3D_SIZE 2\n{rest}\n{last} 1 1\n")
         };
-        let lut = |name: &str, last: f64| Value::Bytes(format!("{name}\0{}", cube(last)).into());
+        let lut = |name: &str, last: f64| {
+            Value::Bytes(format!("{name}\0{}", cube(last)).into_bytes().into())
+        };
         let kept = |last: f64| lut("mine.cube", last);
         let (mut project, mut source) = open(&file);
         let commands = bae_model::CommandRegistry::with_builtins();

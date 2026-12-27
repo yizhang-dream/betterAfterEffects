@@ -2518,7 +2518,7 @@ fn what_cannot_be_written_yet_is_listed_with_its_place() {
         let odd = bae_model::Op::SetValue {
             path: effect,
             attr: "param:0004".into(),
-            value: Some(Value::Bytes(vec![1, 2, 3])),
+            value: Some(Value::Bytes(vec![1, 2, 3].into())),
         };
         let author = r.author.clone();
         (r.stage.transact(&author, "Mesh", |tx| tx.apply(odd))).unwrap();
@@ -5430,7 +5430,7 @@ fn puppets_made_in_bae_go_to_ae() {
                     t.spec.attrs.insert(key.to_owned().into(), v);
                 };
                 set("param:0001", Value::Float(engine));
-                set("param:0007", Value::Bytes(vec![]));
+                set("param:0007", Value::Bytes(vec![].into()));
                 set(
                     "param:0006",
                     Value::FloatList(if traced { cells.clone() } else { vec![] }),
@@ -6409,7 +6409,7 @@ fn a_plug_in_that_is_not_installed_is_told_before_it_is_written() {
     assert_eq!(own(&aep::encode(&doc, &defs).unwrap()), [b"new"]);
     let kept = set(
         bae_model::effect::STATE_ATTR,
-        Some(Value::Bytes(b"old".to_vec())),
+        Some(Value::Bytes(b"old".to_vec().into())),
     );
     r.stage
         .transact(&r.author, "Kept", |tx| tx.apply(kept))
@@ -6624,7 +6624,7 @@ fn what_a_plug_in_keeps_besides_its_parameters_stays() {
         panic!("one effect: {keeps:?}");
     };
     let value = |r: &Run| r.value(effect.as_str(), "state");
-    assert_eq!(value(&r), Some(Value::Bytes(state.to_vec())));
+    assert_eq!(value(&r), Some(Value::Bytes(state.to_vec().into())));
 
     let aes = ae_defs(&bytes);
     let write = |r: &Run| {
@@ -6651,7 +6651,7 @@ fn what_a_plug_in_keeps_besides_its_parameters_stays() {
         .replacen(report.comps[0].as_str(), comp.as_str(), 1);
     assert_eq!(
         read.value(&there, "state"),
-        Some(Value::Bytes(state.to_vec()))
+        Some(Value::Bytes(state.to_vec().into()))
     );
 
     // The project opened and saved into its file: untouched with another edit,
@@ -6683,7 +6683,11 @@ fn what_a_plug_in_keeps_besides_its_parameters_stays() {
     let there = at(&bytes, &chunk).len();
     set(&mut open, "enabled", Value::Bool(false));
     assert_eq!(at(&saved(&open), &chunk).len(), there);
-    set(&mut open, "state", Value::Bytes(b"another scene".to_vec()));
+    set(
+        &mut open,
+        "state",
+        Value::Bytes(b"another scene".to_vec().into()),
+    );
     let saved = saved(&open);
     assert_eq!(at(&saved, b"sdat\0\0\0\x0danother scene").len(), 1);
     assert_eq!(at(&saved, &chunk).len(), there - 1);
@@ -6728,7 +6732,7 @@ fn a_plug_ins_custom_data_has_its_default() {
         category: String::new(),
         plugin: None,
         params: vec![EffectParamDef {
-            default: Some(Value::Bytes(b"default data".to_vec())),
+            default: Some(Value::Bytes(b"default data".to_vec().into())),
             ..param(1, "Data", ParamKind::ArbitraryData)
         }],
         thread_safe: true,

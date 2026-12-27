@@ -180,7 +180,7 @@ pub(super) fn kept(match_name: &str, data: &[u8]) -> Option<Kept> {
         } else if c.is(b"aRbp") {
             let id = param.map(|id| id as u32);
             if let Some(p) = def.params.iter_mut().find(|p| Some(p.id) == id) {
-                p.default = Some(Value::Bytes(c.data.to_vec()));
+                p.default = Some(Value::Bytes(c.data.to_vec().into()));
             }
         }
     }
@@ -228,7 +228,7 @@ pub(super) fn plug_ins(root: &[Chunk<'_>]) -> BTreeMap<String, Value> {
                     && !out.contains_key(&name)
                     && let Some(data) = deflated(c, part)
                 {
-                    out.insert(name, Value::Bytes(data));
+                    out.insert(name, Value::Bytes(data.into()));
                 }
             } else {
                 find(&c.children, out);
