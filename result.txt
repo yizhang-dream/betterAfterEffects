@@ -1,0 +1,11 @@
+SHOW
+total 113664
+drwxr-xr-x   3 runner  staff        96 Dec 27 16:40 .
+drwxr-xr-x  33 runner  staff      1056 Dec 27 16:40 ..
+-rwxr-xr-x   1 runner  staff  58192704 Dec 27 16:40 bae
+-- end
+SHOW
+total 113664
+drwxr-xr-x   3 runner  staff        96 Dec 27 16:40 .
+drwxr-xr-x  33 runner  staff      1056 Dec 27 16:40 ..
+-rwxr-xr-x   1 runner  staff  58192704 Dec 27 16:40 bae
