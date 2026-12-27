@@ -2326,6 +2326,7 @@ const GPU_STOPPED: &str = "The GPU stopped drawing, so the frames would come out
 ///   directory, `/` for an app started from Finder);
 /// - a folder (ending in a separator, or an existing directory) gets
 ///   `<comp>_[####].<ext>` inside it;
+/// - one that is not a whole path is in the folder outputs begin in, not in the program's;
 /// - the format decides the extension: a missing one is added, another image
 ///   or movie extension is replaced (the panel says so,
 ///   [`extension_follows_format`]).
@@ -2336,7 +2337,15 @@ fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBu
             tr("Choose where to render: Output To is empty.").to_owned(),
         ));
     }
-    if text.ends_with(['/', '\\']) || output.is_dir() || output.file_name().is_none() {
+    let is_folder = text.ends_with(['/', '\\']);
+    let whole;
+    let output = if output.is_absolute() || output.has_root() {
+        output
+    } else {
+        whole = default_output_dir().join(output);
+        &whole
+    };
+    if is_folder || output.is_dir() || output.file_name().is_none() {
         return Ok(output.join(default_file_name(comp, format)));
     }
     let known = output
@@ -2352,6 +2361,14 @@ fn output_path(output: &Path, format: ExportFormat, comp: &str) -> Result<PathBu
             output.with_file_name(name)
         }
     })
+}
+
+/// Where `module` of `comp` writes when that is not what it says: a folder, not a whole path.
+/// (Another extension is told by itself, [`extension_follows_format`].)
+fn other_place(module: &QueueOutput, comp: &str) -> Option<PathBuf> {
+    let given = Path::new(&module.output);
+    let place = output_path(given, module.format, comp).ok()?;
+    (place.parent() != given.parent()).then_some(place)
 }
 
 /// The extension the output will get when the typed one does not match the
@@ -2497,6 +2514,8 @@ pub fn start(
     let feedback = resources.get::<RenderFeedback>().cloned();
     let project = crate::common::project_place(resources);
     let worker_queue = queue.clone();
+    let actions = resources.get::<bae_ui::Actions>().cloned();
+    let batch = queue.lock().batch.clone();
     let worker = std::thread::Builder::new()
         .name("bae-render-queue".into())
         .spawn(move || {
@@ -2512,7 +2531,16 @@ pub fn start(
                 effects.as_deref(),
                 evaluator,
                 feedback.as_ref(),
-            )
+            );
+            let said = {
+                let q = worker_queue.lock();
+                let items = q.items.iter().filter(|item| batch.contains(&item.id));
+                over(&items.collect::<Vec<_>>())
+            };
+            if let (Some(actions), Some(said)) = (actions, said) {
+                let notice = bae_ui::action::ids::NOTICE;
+                actions.send(bae_ui::Invocation::with_params(notice, said));
+            }
         });
     let mut q = queue.lock();
     match worker {
@@ -3271,6 +3299,57 @@ struct ItemView {
     links_end: f32,
 }
 
+impl QueueItem {
+    /// The whole path `output` of it is written to.
+    fn place(&self, output: &QueueOutput) -> Option<PathBuf> {
+        output_path(Path::new(&output.output), output.format, &self.comp_name).ok()
+    }
+}
+
+/// What to say when all of a render is over, wherever the user looks, and what to do about it:
+/// nothing once every item was stopped by hand.
+fn over(items: &[&QueueItem]) -> Option<serde_json::Value> {
+    let failed: Vec<_> = (items.iter())
+        .filter_map(|item| match &item.status {
+            ItemStatus::Failed(why) => Some((item, why)),
+            _ => None,
+        })
+        .collect();
+    if let [(item, why), rest @ ..] = failed.as_slice() {
+        let place = item
+            .place(&item.outputs[0])
+            .map(|p| p.display().to_string());
+        let mut text = tr("“{file}” was not exported: {why}")
+            .replace("{file}", place.as_deref().unwrap_or(&item.comp_name))
+            .replace("{why}", why);
+        if !rest.is_empty() {
+            text += &tr(" ({n} more failed)").replace("{n}", &rest.len().to_string());
+        }
+        return Some(serde_json::json!({ "text": text, "stays": true, "action": {
+            "label": tr("Render Queue"),
+            "id": bae_ui::action::ids::SHOW_PANEL,
+            "params": { "panel": "render_queue" },
+        }}));
+    }
+    let done = items.iter().filter_map(|item| match &item.status {
+        ItemStatus::Done { first, .. } => Some(first),
+        _ => None,
+    });
+    let done: Vec<_> = done.collect();
+    let last = done.last()?;
+    let text = match done.len() {
+        1 => tr("Exported to “{file}”.").to_owned(),
+        n => tr("{n} exports are done. The last one is “{file}”.").replace("{n}", &n.to_string()),
+    };
+    Some(serde_json::json!({
+        "text": text.replace("{file}", &last.display().to_string()), "stays": true, "action": {
+            "label": tr(reveal_label()),
+            "id": bae_ui::action::ids::REVEAL_FILE,
+            "params": { "path": last },
+        },
+    }))
+}
+
 /// The file a finished (or stopped) render wrote first.
 fn rendered_file(item: &QueueItem) -> Option<&Path> {
     match &item.status {
@@ -3332,6 +3411,25 @@ fn row_title(ui: &mut egui::Ui, text: &str, width: f32) {
 fn skip_to(ui: &mut egui::Ui, x: f32, gap: f32) {
     let at = ui.cursor().left();
     ui.add_space((x - at).max(gap));
+}
+
+/// `path` after `title`, in as many lines as it needs; a click shows it in its folder.
+fn whole_path(ui: &mut egui::Ui, title: &str, path: &Path) {
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(18.0);
+        ui.label(egui::RichText::new(title).color(color::TEXT_DIM));
+        let link = ui.link(path.display().to_string());
+        bae_ui::a11y::value_source(&link, bae_ui::a11y::VERBATIM_VALUE);
+        if link.on_hover_text(tr(reveal_label())).clicked() {
+            reveal_nearest(path);
+        }
+    });
+}
+
+/// Shows `path` in its folder, or the nearest folder there is.
+fn reveal_nearest(path: &Path) {
+    let there = path.ancestors().find(|p| p.exists());
+    bae_platform::reveal(there.unwrap_or(path));
 }
 
 /// A twirled-open row's details, dim and indented under the row title.
@@ -3550,6 +3648,18 @@ fn item_ui(
     });
     if let ItemStatus::Failed(message) = &item.status {
         ui.colored_label(ui.visuals().error_fg_color, message);
+        if let Some(path) = item.place(&item.outputs[0]) {
+            whole_path(ui, tr("Not written:"), &path);
+        }
+    }
+    // AE has the name alone, and greys it: where it is, is what people ask.
+    if let Some(path) = rendered_file(item) {
+        whole_path(ui, tr("Saved to:"), path);
+        for output in item.outputs.iter().skip(1) {
+            if let Some(path) = item.place(output) {
+                whole_path(ui, tr("Saved to:"), &path);
+            }
+        }
     }
     if let ItemStatus::Done { warnings, .. } = &item.status {
         for w in warnings {
@@ -3657,6 +3767,7 @@ fn item_ui(
     let id = item.id;
     let multiple = item.outputs.len() > 1;
     let count = item.outputs.len();
+    let comp_name = item.comp_name.clone();
     let mut remove_output = None;
     for (index, module) in item.outputs.iter_mut().enumerate() {
         ui.push_id(("output_module", index), |ui| {
@@ -3788,7 +3899,8 @@ fn item_ui(
                             open,
                         );
                     }
-                    let target = Path::new(&module.output)
+                    let target_of = Path::new(&module.output);
+                    let target = target_of
                         .file_name()
                         .map(|p| p.to_string_lossy())
                         .unwrap_or_default();
@@ -3812,13 +3924,8 @@ fn item_ui(
                     );
                     // The path is the user's, not UI text to translate.
                     bae_ui::a11y::value_source(&file_link, bae_ui::a11y::FILE_NAME_VALUE);
-                    if let Some(extension) = follows {
-                        file_link.clone().on_hover_text(
-                            Path::new(&module.output)
-                                .with_extension(extension)
-                                .display()
-                                .to_string(),
-                        );
+                    if let Ok(path) = output_path(target_of, module.format, &comp_name) {
+                        file_link.clone().on_hover_text(path.display().to_string());
                     }
                     if file_link.clicked() {
                         *open = Some((id, QueueLink::File(index)));
@@ -3841,6 +3948,14 @@ fn item_ui(
                     );
                 }
                 details(ui, indent, &text);
+            }
+            if editable && let Some(path) = other_place(module, &comp_name) {
+                let text = tr("The file will be “{file}”.");
+                details(
+                    ui,
+                    indent,
+                    &text.replace("{file}", &path.display().to_string()),
+                );
             }
             // AE: the format decides the extension.
             if let Some(extension) = follows {
@@ -4005,6 +4120,19 @@ pub(crate) const ZH: &[(&str, &str)] = &[
         "效果“{effect}”占了 {memory} 内存，为了不拖垮电脑已被结束。第 {frames} 帧没有这个效果，请把参数改小再试",
     ),
     ("Failed", "失败"),
+    ("Saved to:", "已保存到:"),
+    ("Not written:", "没有写出:"),
+    ("The file will be “{file}”.", "文件会写到“{file}”。"),
+    (
+        "“{file}” was not exported: {why}",
+        "“{file}”没有导出：{why}",
+    ),
+    (" ({n} more failed)", "（另外还有 {n} 个失败）"),
+    ("Exported to “{file}”.", "已导出到“{file}”。"),
+    (
+        "{n} exports are done. The last one is “{file}”.",
+        "{n} 个都导出好了，最后一个是“{file}”。",
+    ),
     (
         "Stopped ({done}/{total} frames)",
         "已停止（{done}/{total} 帧）",
@@ -4763,6 +4891,71 @@ mod tests {
         );
     }
 
+    /// The end of a render says where the files are, or why there are none, with a way there.
+    #[test]
+    fn the_end_of_a_render_says_where_the_files_are() {
+        let dir = Path::new("/r");
+        let mut q = RenderQueue::default();
+        let ids = ["A", "B", "C"].map(|n| q.add(&comp_info(&format!("/comps/{n}"), n), dir));
+        let done = |file: &str| ItemStatus::Done {
+            files: 1,
+            first: file.into(),
+            seconds: 1.,
+            warnings: Vec::new(),
+        };
+        let said = |q: &RenderQueue, n: usize| over(&q.items().iter().take(n).collect::<Vec<_>>());
+        let stopped = ItemStatus::Stopped {
+            done: 0,
+            total: 6,
+            first: None,
+        };
+        q.item_mut(ids[0]).unwrap().status = stopped;
+        assert_eq!(said(&q, 1), None, "stopped by hand");
+
+        q.item_mut(ids[0]).unwrap().status = done("/r/a.mp4");
+        let one = said(&q, 1).unwrap();
+        assert!(one["text"].as_str().unwrap().contains("/r/a.mp4"), "{one}");
+        assert_eq!(one["action"]["id"], bae_ui::action::ids::REVEAL_FILE);
+        assert_eq!(one["action"]["params"]["path"], "/r/a.mp4");
+
+        q.item_mut(ids[1]).unwrap().status = done("/r/b.mp4");
+        let two = said(&q, 2).unwrap();
+        let text = two["text"].as_str().unwrap();
+        assert!(text.contains('2') && text.contains("/r/b.mp4"), "{two}");
+
+        // One that failed goes first, with the whole path and the reason.
+        let item = q.item_mut(ids[2]).unwrap();
+        item.status = ItemStatus::Failed("the disk is full".to_owned());
+        item.outputs[0].output = "/r/c.mp4".to_owned();
+        item.outputs[0].format = ExportFormat::H264;
+        let failed = said(&q, 3).unwrap();
+        let text = failed["text"].as_str().unwrap();
+        assert!(
+            text.contains("/r/c.mp4") && text.contains("the disk is full"),
+            "{failed}"
+        );
+        assert_eq!(failed["action"]["id"], bae_ui::action::ids::SHOW_PANEL);
+        assert_eq!(failed["action"]["params"]["panel"], "render_queue");
+    }
+
+    /// What was typed is told apart from where the file goes only when they differ.
+    #[test]
+    fn another_place_than_the_one_given_is_told() {
+        let mut q = RenderQueue::default();
+        q.add(&comp_info("/comps/a", "A"), Path::new("/r"));
+        let mut module = q.items()[0].outputs[0].clone();
+        module.format = ExportFormat::H264;
+        let mut place = |output: &str| {
+            module.output = output.to_owned();
+            other_place(&module, "A")
+        };
+        assert_eq!(place("/r/a.mp4"), None);
+        assert_eq!(place("/r/a.mov"), None, "the extension is told by itself");
+        assert_eq!(place("/r/out/"), Some("/r/out/A.mp4".into()));
+        assert_eq!(place("a.mp4"), Some(default_output_dir().join("a.mp4")));
+        assert_eq!(place(""), None);
+    }
+
     /// Issue #110: an empty output is refused; a name without the format's
     /// extension gets it; one with an image or movie extension is kept.
     #[test]
@@ -4795,6 +4988,15 @@ mod tests {
         assert_eq!(
             p("/r/out/", ExportFormat::Png),
             Path::new("/r/out/Comp 1_[####].png")
+        );
+        // Not a whole path: where outputs begin, not where the program runs.
+        assert_eq!(
+            p("films/a.mp4", ExportFormat::H264),
+            default_output_dir().join("films/a.mp4")
+        );
+        assert_eq!(
+            p("films/", ExportFormat::H264),
+            default_output_dir().join("films/Comp 1.mp4")
         );
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
