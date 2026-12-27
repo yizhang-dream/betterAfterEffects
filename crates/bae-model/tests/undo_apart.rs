@@ -2,6 +2,8 @@
 //! leaves what somebody else (a person or an agent) made of it since, here in
 //! one app and between two computers (`docs/spec/data-model.md`, section 5).
 
+use std::collections::{BTreeMap, HashMap};
+
 use bae_model::{
     AuthorId, CommandRegistry, Keyframe, PrimPath, Stage, StageEvent, SublayerId, Time, Value,
 };
@@ -26,7 +28,10 @@ const WHO: [&str; 2] = ["user:a", "user:b"];
 
 impl Two {
     fn both() -> [(&'static str, Two); 2] {
-        [("in one app", Two::new(1)), ("on two computers", Two::new(2))]
+        [
+            ("in one app", Two::new(1)),
+            ("on two computers", Two::new(2)),
+        ]
     }
 
     /// /c (Comp) with the layers /c/one, /c/two and /c/three, all of a third.
@@ -411,7 +416,11 @@ fn a_deleted_layer_is_whose_who_deleted_it() {
         two.undo(0);
         assert_eq!(two.number("/c/one", "opacity"), Some(5.0), "{how}");
         two.undo(0);
-        assert_eq!(two.number("/c/one", "opacity"), Some(5.0), "{how}, and back");
+        assert_eq!(
+            two.number("/c/one", "opacity"),
+            Some(5.0),
+            "{how}, and back"
+        );
     }
 }
 
@@ -466,4 +475,283 @@ fn a_step_is_taken_back_in_part() {
         assert_eq!(two.number("/c/one", "opacity"), Some(2.0), "{how}");
         assert_eq!(two.number("/c/one", "rotation"), Some(3.0), "{how}");
     }
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng(0x9e37_79b9_7f4a_7c15u64.wrapping_mul(seed))
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// Two people, each on their own computer, and an agent in the app of the
+/// first, which writes a sublayer of its own.
+struct Crowd {
+    stages: [Stage; 2],
+    reg: CommandRegistry,
+    /// Every value and name written is another: who wrote it.
+    writers: HashMap<String, usize>,
+    next: usize,
+    /// Who put each prim where, the last one last.
+    places: HashMap<i64, Vec<(usize, Option<i64>)>>,
+}
+
+const CROWD: [&str; 3] = ["user:a", "user:b", "agent:claude"];
+
+fn proposal() -> SublayerId {
+    SublayerId::new("agent/claude").unwrap()
+}
+
+/// What there is to see of a prim: its name, what it is in, and each value.
+#[derive(Clone, Debug, PartialEq)]
+struct Seen {
+    path: PrimPath,
+    within: Option<i64>,
+    parts: BTreeMap<String, String>,
+}
+
+impl Crowd {
+    fn new() -> Self {
+        let mut stages = [Stage::new(), Stage::new()];
+        for stage in &mut stages {
+            stage.create_sublayer(proposal(), 0).unwrap();
+        }
+        Crowd {
+            stages,
+            reg: CommandRegistry::with_builtins(),
+            writers: HashMap::new(),
+            next: 0,
+            places: HashMap::new(),
+        }
+    }
+
+    fn at(who: usize) -> usize {
+        who % 2
+    }
+
+    fn new_word(&mut self, who: usize) -> usize {
+        self.next += 1;
+        self.next + 1000 * who
+    }
+
+    /// All prims by the number they were given when made.
+    fn seen(&self) -> BTreeMap<i64, Seen> {
+        let stage = &self.stages[0];
+        let number = |path: &PrimPath| match stage.prim(path)?.value("n") {
+            Some(Value::Int(n)) => Some(*n),
+            _ => None,
+        };
+        let mut all = BTreeMap::new();
+        for path in stage.traverse() {
+            let prim = stage.prim(&path).unwrap();
+            let mut parts = BTreeMap::new();
+            parts.insert("name".to_owned(), path.name().to_owned());
+            for attr in ["opacity", "rotation"] {
+                let Some(spec) = prim.attr(attr) else {
+                    continue;
+                };
+                if let Some(v) = &spec.value {
+                    parts.insert(attr.to_owned(), v.as_f64().unwrap().to_string());
+                }
+                if let Some(e) = &spec.expression {
+                    parts.insert(format!("{attr} expression"), e.source.clone());
+                }
+                for (t, k) in &spec.keyframes {
+                    let v = k.value.as_f64().unwrap().to_string();
+                    parts.insert(format!("{attr} at {}", t.flicks()), v);
+                }
+            }
+            let within = path.parent().and_then(|p| number(&p));
+            let n = number(&path).unwrap_or_else(|| panic!("{path} has no number"));
+            all.insert(
+                n,
+                Seen {
+                    path,
+                    within,
+                    parts,
+                },
+            );
+        }
+        all
+    }
+
+    fn exchange(&mut self, when: &str) {
+        let [a, b] = &mut self.stages;
+        for _ in 0..2 {
+            for id in [root(), proposal()] {
+                for back in [false, true] {
+                    let (from, to) = if back {
+                        (&mut *b, &mut *a)
+                    } else {
+                        (&mut *a, &mut *b)
+                    };
+                    let has = to.sublayer(&id).unwrap().version();
+                    let update = from.sublayer(&id).unwrap().export_updates(&has).unwrap();
+                    to.import_updates(&id, &update).unwrap();
+                }
+            }
+        }
+        let text = |s: &Stage| serde_json::to_string(&s.flatten()).unwrap();
+        assert_eq!(text(a), text(b), "{when}: the two see different projects");
+    }
+
+    /// One random edit by `who`.
+    fn edit(&mut self, who: usize, rng: &mut Rng) {
+        let seen = self.seen();
+        let word = self.new_word(who);
+        let pick = |rng: &mut Rng| {
+            let at = rng.below(seen.len().max(1));
+            seen.iter().nth(at).map(|(n, s)| (*n, s.clone()))
+        };
+        let attr = ["opacity", "rotation"][rng.below(2)];
+        let time = Time([0, 10, 20][rng.below(3)]);
+        let float = json!({"type": "float", "value": word});
+        let (commands, text): (Vec<(&str, Json)>, String) = match (rng.below(16), pick(rng)) {
+            (0..=2, _) | (_, None) => {
+                let into = pick(rng).filter(|_| rng.below(3) > 0);
+                let within = into.as_ref().map(|(n, _)| *n);
+                let into = into.map_or(String::new(), |(_, s)| s.path.to_string());
+                let name = format!("w{word}");
+                let path = format!("{into}/{name}");
+                let number = json!({"type": "int", "value": word});
+                self.places.insert(word as i64, vec![(who, within)]);
+                let ty = ["Layer", "Folder", "Comp"][rng.below(3)];
+                let make = vec![
+                    ("prim.create", json!({"path": path, "prim_type": ty})),
+                    (
+                        "attr.set",
+                        json!({"path": path, "attr": "n", "value": number}),
+                    ),
+                ];
+                (make, name)
+            }
+            (3, Some((_, s))) => (
+                vec![("prim.delete", json!({"path": s.path}))],
+                String::new(),
+            ),
+            (4..=5, Some((_, s))) => {
+                let name = format!("w{word}");
+                let params = json!({"path": s.path, "name": name});
+                (vec![("prim.rename", params)], name)
+            }
+            (6..=7, Some((n, s))) => {
+                let (m, into) = pick(rng).unwrap();
+                if s.path.is_prefix_of(&into.path) || s.within == Some(m) {
+                    return;
+                }
+                let to = format!("{}/{}", into.path, s.path.name());
+                self.places.get_mut(&n).unwrap().push((who, Some(m)));
+                let params = json!({"from": s.path, "to": to, "index": rng.below(3)});
+                (vec![("prim.move", params)], String::new())
+            }
+            (8..=10, Some((_, s))) => {
+                let key = json!({"value": float});
+                let params = json!({"path": s.path, "attr": attr, "time": time, "keyframe": key});
+                (vec![("key.set", params)], word.to_string())
+            }
+            (11, Some((_, s))) => {
+                let params = json!({"path": s.path, "attr": attr, "source": word.to_string()});
+                (vec![("attr.set_expression", params)], word.to_string())
+            }
+            (_, Some((_, s))) => {
+                let params = json!({"path": s.path, "attr": attr, "value": float});
+                (vec![("attr.set", params)], word.to_string())
+            }
+        };
+        self.writers.insert(text, who);
+        let stage = &mut self.stages[Self::at(who)];
+        let own = if who == 2 { proposal() } else { root() };
+        stage.set_edit_target(&own).unwrap();
+        let author = AuthorId::new(CROWD[who]).unwrap();
+        let commands = commands.into_iter();
+        let commands: Vec<_> = commands
+            .map(|(id, params)| (self.reg.get(id).unwrap().clone(), params))
+            .collect();
+        let done = stage.transact(&author, "edit", |tx| {
+            for (command, params) in commands {
+                command.run_json(tx, params)?;
+            }
+            Ok::<_, bae_model::CommandError>(())
+        });
+        done.unwrap_or_else(|e| panic!("{e}"));
+        stage.set_edit_target(&root()).unwrap();
+    }
+
+    /// What `who`'s undo or redo took away of the others.
+    fn lost(&mut self, who: usize, before: &BTreeMap<i64, Seen>) -> Vec<String> {
+        let after = self.seen();
+        let mut lost = Vec::new();
+        for (n, was) in before {
+            let is = after.get(n);
+            for (part, value) in &was.parts {
+                let whose = self.writers[value];
+                if whose != who && is.and_then(|s| s.parts.get(part)) != Some(value) {
+                    lost.push(format!("{part} {value} of {}", CROWD[whose]));
+                }
+            }
+            let Some(is) = is else {
+                continue;
+            };
+            let places = self.places.get_mut(n).unwrap();
+            if is.within != was.within {
+                let whose = places.last().unwrap().0;
+                if whose != who {
+                    lost.push(format!("the place of {} by {}", is.path, CROWD[whose]));
+                }
+                let there = places.iter().rposition(|(_, p)| *p == is.within);
+                match there {
+                    Some(at) => places.truncate(at + 1),
+                    None => places.push((who, is.within)),
+                }
+            }
+        }
+        lost
+    }
+}
+
+/// Two people and an agent edit, undo and redo as it comes: nobody's undo
+/// takes away what another of them did last, and all see the same.
+#[test]
+fn nobodys_undo_takes_away_what_another_did() {
+    let mut lost = Vec::new();
+    let mut undone = 0;
+    for seed in 1..=60 {
+        let mut rng = Rng::new(seed);
+        let mut crowd = Crowd::new();
+        for step in 0..60 {
+            let who = rng.below(3);
+            let what = rng.below(8);
+            if what > 2 {
+                crowd.edit(who, &mut rng);
+                crowd.exchange(&format!("seed {seed}, step {step}"));
+                continue;
+            }
+            let before = crowd.seen();
+            let author = AuthorId::new(CROWD[who]).unwrap();
+            let stage = &mut crowd.stages[Crowd::at(who)];
+            let done = match what {
+                0 | 1 => stage.undo(&author),
+                _ => stage.redo(&author),
+            };
+            undone += usize::from(done.is_some());
+            crowd.exchange(&format!("seed {seed}, step {step}"));
+            for l in crowd.lost(who, &before) {
+                lost.push(format!("seed {seed}, step {step}: {} took {l}", CROWD[who]));
+            }
+        }
+    }
+    let shown = lost.iter().take(12).cloned().collect::<Vec<_>>().join("\n");
+    let n = lost.len();
+    assert!(
+        lost.is_empty(),
+        "{n} things lost in {undone} undone or redone:\n{shown}"
+    );
 }
