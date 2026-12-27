@@ -1,0 +1,36 @@
+name: tmp guide layer
+on: { push: { branches: ['tmp/guide-layer-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, BAE_GPU_VALIDATION: '0', RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    name: ${{ matrix.n }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: win-ui, os: windows-latest, target: x86_64-pc-windows-msvc, before: false, run: 'cargo test --locked -p bae -- acceptance::menus_over_panels acceptance::project_keys acceptance::says_why acceptance::a11y_focus acceptance::timeline:: acceptance::layout acceptance::comp_navigation acceptance::modal_text_edit acceptance::viewer_clicks acceptance::window_workspaces' }
+          - { n: mac-ui, os: macos-latest, target: aarch64-apple-darwin, before: false, run: 'cargo test --locked -p bae -- acceptance::menus_over_panels acceptance::project_keys acceptance::says_why acceptance::a11y_focus acceptance::timeline:: acceptance::layout acceptance::comp_navigation acceptance::modal_text_edit acceptance::viewer_clicks acceptance::window_workspaces' }
+          - { n: win-before, os: windows-latest, target: x86_64-pc-windows-msvc, before: true, run: 'cargo test --locked -p bae -- acceptance::menus_over_panels' }
+          - { n: win-libs, os: windows-latest, target: x86_64-pc-windows-msvc, before: false, run: 'cargo clippy --locked -p bae-ui -p bae-media -p bae-render -p bae-ui-motion -p bae --all-targets -- -D warnings && cargo test --locked -p bae-ui --lib && cargo test --locked -p bae-media --lib mix && cargo test --locked -p bae-render --test layer_quality && cargo test --locked -p bae-render --lib sound' }
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - run: rustup toolchain install || rustup show
+      - if: matrix.before
+        run: |
+          git fetch -q --depth 1 origin dev
+          git checkout FETCH_HEAD -- crates/bae-ui/src/dock.rs crates/bae-ui/src/a11y.rs
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: "${{ matrix.target }}-build", save-if: false }
+      - run: |
+          ( ${{ matrix.run }} ) > ../all.txt 2>&1 || echo "ENDED $?" >> ../all.txt
+      - if: always()
+        run: |
+          { grep -aE -A14 '^error|panicked|^test .*FAILED|test result|^warning: unused|left:|right:|ENDED' ../all.txt | grep -av '^ *[0-9]*: \|^ *at ' | cut -c1-400 | head -240; echo "-- end"; tail -4 ../all.txt | cut -c1-300; } > ../r.txt
+          git config user.name tmp; git config user.email tmp@users.noreply.github.com
+          o=$(git hash-object -w --no-filters ../r.txt); t=$(printf '100644 blob %s\tresult.txt\n' "$o" | git mktree)
+          git push -q -f origin "$(git commit-tree "$t" -m result):refs/heads/tmp/result-guide-a3-${{ matrix.n }}"
