@@ -3,10 +3,12 @@
 //! Tracker panel starts it for whoever sits in front of BAE, the agents' tools
 //! for them, with a window or without one. What is found is kept by the commands
 //! of `bae-motion` (`tracker.record`, `camera_tracker.record`, `attr.set_many`).
+pub mod align;
 pub mod camera;
 pub mod features;
 pub mod gpu;
 mod packed;
+pub mod shrink;
 pub mod watch;
 pub mod worker;
 

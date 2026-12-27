@@ -312,6 +312,10 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# It compares pictures on the CPU.
+[profile.dev.package.bae-track]
+opt-level = 2
+
 # Release: maximum performance and minimum size. `panic = "abort"` (Windows
 # -16 MiB of landing pads and unwind tables, macOS about -7 MiB): the panic hook
 # (bae-platform) still runs first, writes the crash report and the project's
@@ -360,8 +364,9 @@ opt-level = "s"
 opt-level = "s"
 [profile.release.package.bae-motion]
 opt-level = "s"
+# (The mask tracker compares pictures on the CPU.)
 [profile.release.package.bae-track]
-opt-level = "s"
+opt-level = 3
 # Scripts: one run per user action, never in the frame path.
 [profile.release.package.bae-script]
 opt-level = "s"

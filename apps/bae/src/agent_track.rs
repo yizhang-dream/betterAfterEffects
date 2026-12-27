@@ -405,7 +405,8 @@ impl Job {
                 for run in runs {
                     updates(run, &mut |u| {
                         if let Update::Mask(time, paths, sure) = u {
-                            frames.entry(time).or_insert((paths, sure));
+                            // (One it was not seen in comes again when it is found behind it.)
+                            frames.insert(time, (paths, sure));
                         }
                     });
                 }

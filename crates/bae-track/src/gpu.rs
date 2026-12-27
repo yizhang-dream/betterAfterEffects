@@ -6,6 +6,7 @@ pub struct Ready {
     pub gpu: Arc<GpuContext>,
     pub matcher: Matcher,
     pub features: crate::features::Features,
+    pub shrink: crate::shrink::Shrink,
     /// Shared by background tracking jobs. Built during GPU warm-up.
     renderer: Mutex<Renderer>,
 }
@@ -49,6 +50,7 @@ impl WarmUp for TrackingGpu {
             gpu: gpu.clone(),
             matcher,
             features: crate::features::Features::new(gpu.device()),
+            shrink: crate::shrink::Shrink::new(gpu.device()),
             renderer: Mutex::new(Renderer::with_config(
                 gpu.clone(),
                 RendererConfig {
@@ -69,6 +71,7 @@ impl WarmUp for TrackingGpu {
 pub fn prepare_distribution(gpu: &GpuContext) {
     Matcher::new(gpu);
     crate::features::Features::new(gpu.device());
+    crate::shrink::Shrink::new(gpu.device());
 }
 
 pub struct Matcher {

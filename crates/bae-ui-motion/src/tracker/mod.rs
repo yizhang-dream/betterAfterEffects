@@ -140,7 +140,9 @@ pub(crate) fn mask_for_test(
     let mut frames = Vec::new();
     for update in &job.run.updates {
         match update {
-            worker::Update::Mask(time, paths, _) => frames.push((time, paths)),
+            worker::Update::Mask(time, paths, _) => {
+                worker::mask::keep(&mut frames, time, paths);
+            }
             worker::Update::Frame(..) => unreachable!(),
             worker::Update::End(result) => {
                 result.unwrap();
@@ -788,7 +790,7 @@ fn receive(job: &mut worker::Job, live: &mut Vec<Frame>, masks: &mut Masks) {
     while job.end.is_none() {
         match job.run.updates.try_recv() {
             Ok(worker::Update::Frame(f)) => live.push(f),
-            Ok(worker::Update::Mask(t, paths, _)) => masks.push((t, paths)),
+            Ok(worker::Update::Mask(t, paths, _)) => worker::mask::keep(masks, t, paths),
             Ok(worker::Update::End(r)) => job.end = Some(r),
             Err(TryRecvError::Empty) => break,
             Err(TryRecvError::Disconnected) => {

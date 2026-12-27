@@ -441,7 +441,7 @@ pub fn builtin_tools() -> Vec<ToolEntry> {
         builtin(
             TRACK_STATUS,
             "Tracking Status",
-            "How far a track_start job is: state running (done of frames; step for the camera), found (ended, ask once more and it is put into the project), done (it is in the project now, one undo step), failed or cancelled. done comes with confidence, one number from 0 to 100 for every frame from first_frame on (for a tracker, how much the place still looks as it did at the start, the lowest of several points; for masks, as it did one frame before, so that a mask that drifts slowly keeps a high number: look at its last frame), and weak_frames, those under 80: look at these frames (render_frame) before you trust them; a slow fall means that the point slides or what it is on turns away. A high confidence does not show that the point was put on the right thing.",
+            "How far a track_start job is: state running (done of frames; step for the camera), found (ended, ask once more and it is put into the project), done (it is in the project now, one undo step), failed or cancelled. done comes with confidence, one number from 0 to 100 for every frame from first_frame on (how much the place still looks as it did at the start, the lowest of several points or masks; 0: a mask was not seen there, something is in front of it, and it goes on as it went), and weak_frames, those under 80: look at these frames (render_frame) before you trust them; a slow fall means that the point slides or what it is on turns away. A high confidence does not show that the point was put on the right thing.",
             false,
             schema_of::<TrackStatusParams>(TRACK_STATUS),
         ),
