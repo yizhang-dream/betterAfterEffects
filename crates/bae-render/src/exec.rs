@@ -1574,6 +1574,7 @@ fn effect_params<'a>(
     params.aligned_layer_roi = fx.aligned_layer_roi;
     params.scene = fx.scene.as_deref();
     params.comp_layers = fx.comp_layers.as_deref().unwrap_or(&[]);
+    params.comp_table = fx.comp_layers.as_ref();
     params.comp = fx.comp_facts.as_deref();
     params.pictures = fx.pictures;
     params.aside = fx.frame.comp_time != graph.time;

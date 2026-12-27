@@ -750,6 +750,8 @@ struct State {
     instances: HashMap<u64, Instance>,
     kept: AllKept,
     shm: Option<Mapping>,
+    /// Those of the comp the request is about.
+    layers: Option<std::sync::Arc<Vec<CompLayer>>>,
 }
 
 /// What the plug-in keeps of each instance, which BAE sends once.
@@ -818,7 +820,7 @@ impl State {
                 mut frame,
                 others,
                 shm,
-                comp,
+                comp: _,
                 mut context,
             } => {
                 // AE's layer pixels: from the layer's corner.
@@ -831,6 +833,9 @@ impl State {
                         Err(e) => return Reply::Failed(format!("cannot map frame memory: {e}")),
                     }
                 }
+                let Some(comp) = self.layers.take() else {
+                    return Reply::NeedsList;
+                };
                 let mut shm = match self.shm.take() {
                     Some(m) => m,
                     None => return Reply::Failed("no frame memory".into()),
@@ -924,9 +929,12 @@ impl State {
                 at,
                 mut values,
                 mut frame,
-                comp,
+                comp: _,
                 mut context,
             } => {
+                let Some(comp) = self.layers.take() else {
+                    return Reply::NeedsList;
+                };
                 // AE's layer pixels: from the layer's corner, and back.
                 let c = layer_corner(&frame.layer, frame.scale);
                 to_layer_corner(&mut frame, &mut values, &mut context, c);
@@ -1080,8 +1088,7 @@ fn serve() -> u8 {
         };
         match &mut request {
             Request::Render { comp, .. } | Request::Bounds { comp, .. } => {
-                bae_aex_runner::host::receive_keys(comp);
-                bae_aex_runner::host::receive_effects(comp);
+                state.layers = bae_aex_runner::host::receive_list(comp);
             }
             Request::Dialog { dialog, .. } => {
                 bae_aex_runner::host::receive_keys(&mut dialog.comp);

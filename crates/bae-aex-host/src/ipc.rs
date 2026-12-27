@@ -32,6 +32,7 @@ use crate::caps::EffectCaps;
 use crate::definitions::{Definition, Told};
 use crate::general::{Answer, General, Question as Asked};
 use crate::keys::{KeySet, KeysHeld};
+use crate::layers::{CompList, ListTold, ListsHeld};
 use crate::memory::{self, Watch};
 use crate::params::{ParamDescriptor, ParamValue};
 use crate::turns::{Turn, Turns};
@@ -1281,7 +1282,7 @@ pub enum Request {
         shm: Option<ShmSpec>,
         /// The layers of the effect's comp.
         #[serde(default)]
-        comp: Vec<CompLayer>,
+        comp: ListTold,
         /// What the effect is told besides values and pixels.
         #[serde(default)]
         context: FrameContext,
@@ -1299,7 +1300,7 @@ pub enum Request {
         frame: Frame,
         /// The layers of the effect's comp.
         #[serde(default)]
-        comp: Vec<CompLayer>,
+        comp: ListTold,
         /// What the effect is told besides values and pixels.
         #[serde(default)]
         context: FrameContext,
@@ -1365,6 +1366,9 @@ pub enum Reply {
     /// The plug-in asked more about the comp's layers than BAE sent (no
     /// [`CompLayer::facts`] or [`CompLayer::tree`]): render again with it.
     NeedsLayers(LayerDetail),
+    /// The runner has not the list of layers it was told the number of ([`ListTold`]), and has
+    /// forgotten all others. Again, with all of it.
+    NeedsList,
     /// The plug-in asked for a layer at another time only when it rendered: from now
     /// on [`Request::Bounds`] says so before. Render again.
     NeedsTimes,
@@ -1704,6 +1708,8 @@ pub struct Runner {
     kept: std::collections::HashMap<u64, u64>,
     /// The layers' keyframes it has.
     keys: KeysHeld,
+    /// The lists of layers it has.
+    lists: ListsHeld,
     /// The effects it was told of.
     told: Told,
     /// The plug-in and which of its effects.
@@ -1839,6 +1845,7 @@ impl Runner {
             alone: None,
             kept: Default::default(),
             keys: KeysHeld::default(),
+            lists: ListsHeld::default(),
             told: Told::default(),
             serves: String::new(),
             restores: None,
@@ -1937,6 +1944,38 @@ impl Runner {
         self.keys.leave_out(&mut comp);
         self.told.tell(&mut comp);
         comp
+    }
+
+    /// `comp` as it is sent: its number, where the runner has all of it.
+    fn list_told(&mut self, comp: &CompList) -> ListTold {
+        let id = comp.id();
+        if id == 0 {
+            return ListTold::default();
+        }
+        let has = self.lists.has(id) && self.keys.has(comp);
+        self.lists.name(id);
+        let layers = match has {
+            true => {
+                self.keys.name(comp);
+                None
+            }
+            false => Some(self.told_layers(comp)),
+        };
+        ListTold { id, layers }
+    }
+
+    /// Tests: as if it had been told of `comp`.
+    #[doc(hidden)]
+    pub fn assume_told(&mut self, comp: &CompList) {
+        self.lists.name(comp.id());
+    }
+
+    /// It says [`Reply::NeedsList`]: as if it was told of nothing yet.
+    fn tell_all_again(&mut self) {
+        tracing::debug!("{}: the list of layers is sent again", self.serves);
+        self.lists.clear();
+        self.keys = KeysHeld::default();
+        self.kept.clear();
     }
 
     /// Waits for frames with `patience` instead of [`Patience::FRAME`].
@@ -2321,7 +2360,7 @@ impl Runner {
         at: FrameTime,
         values: &[ParamValue],
         frame: Frame,
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<PreRendered, RunnerError> {
         let question = Question {
@@ -2335,21 +2374,29 @@ impl Runner {
         if let Some(said) = self.answers.to(&question) {
             return Ok(said);
         }
-        let request = Request::Bounds {
-            instance,
-            at,
-            values: values.to_vec(),
-            frame,
-            comp: self.told_layers(comp),
-            context: self.told(instance, context),
-        };
-        match self.exchange_frame(&request)? {
-            Reply::Bounds(said) => {
-                self.answers.keep(&question, &said);
-                Ok(said)
-            }
-            Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut again = false;
+        loop {
+            let request = Request::Bounds {
+                instance,
+                at,
+                values: values.to_vec(),
+                frame,
+                comp: self.list_told(comp),
+                context: self.told(instance, context),
+            };
+            return match self.exchange_frame(&request)? {
+                Reply::Bounds(said) => {
+                    self.answers.keep(&question, &said);
+                    Ok(said)
+                }
+                Reply::NeedsList if !again => {
+                    self.tell_all_again();
+                    again = true;
+                    continue;
+                }
+                Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
+                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            };
         }
     }
 
@@ -2398,47 +2445,54 @@ impl Runner {
         values: &[ParamValue],
         frame: Frame,
         others: &[OtherFrame],
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<(), RunnerError> {
-        let context = self.told(instance, context);
-        let shm = self
-            .shm
-            .as_ref()
-            .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
-        let request = Request::Render {
-            instance,
-            at,
-            values: values.to_vec(),
-            frame,
-            others: others.to_vec(),
-            shm: (!self.mapped).then(|| shm.spec()),
-            comp: self.told_layers(comp),
-            context,
-        };
-        match self.exchange_frame(&request)? {
-            Reply::Rendered => {
-                self.mapped = true;
-                Ok(())
-            }
-            Reply::RenderedAsking(times, unheard) => {
-                self.mapped = true;
-                (self.asked, self.unheard) = (times, unheard);
-                Ok(())
-            }
-            Reply::NeedsLayers(what) => {
-                self.mapped = true;
-                Err(RunnerError::NeedsLayers(what))
-            }
-            Reply::NeedsTimes => {
-                self.mapped = true;
-                Err(RunnerError::NeedsTimes)
-            }
-            Reply::NeedsSounds(asks) => {
-                self.mapped = true;
-                Err(RunnerError::NeedsSounds(asks))
-            }
-            other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+        let mut again = false;
+        loop {
+            let context = self.told(instance, context);
+            let comp = self.list_told(comp);
+            let shm = self
+                .shm
+                .as_ref()
+                .ok_or_else(|| RunnerError::Failed("no frame memory to render in".into()))?;
+            let request = Request::Render {
+                instance,
+                at,
+                values: values.to_vec(),
+                frame,
+                others: others.to_vec(),
+                shm: (!self.mapped).then(|| shm.spec()),
+                comp,
+                context,
+            };
+            let reply = self.exchange_frame(&request)?;
+            // (All of these come from a runner that has the frame memory.)
+            self.mapped |= matches!(
+                reply,
+                Reply::Rendered
+                    | Reply::RenderedAsking(..)
+                    | Reply::NeedsLayers(_)
+                    | Reply::NeedsTimes
+                    | Reply::NeedsSounds(_)
+                    | Reply::NeedsList
+            );
+            return match reply {
+                Reply::Rendered => Ok(()),
+                Reply::RenderedAsking(times, unheard) => {
+                    (self.asked, self.unheard) = (times, unheard);
+                    Ok(())
+                }
+                Reply::NeedsList if !again => {
+                    self.tell_all_again();
+                    again = true;
+                    continue;
+                }
+                Reply::NeedsLayers(what) => Err(RunnerError::NeedsLayers(what)),
+                Reply::NeedsTimes => Err(RunnerError::NeedsTimes),
+                Reply::NeedsSounds(asks) => Err(RunnerError::NeedsSounds(asks)),
+                other => Err(RunnerError::Failed(format!("unexpected reply {other:?}"))),
+            };
         }
     }
 
@@ -2466,7 +2520,7 @@ impl Runner {
         frame: Frame,
         input: &[u8],
         others: &[(OtherFrame, &[u8])],
-        comp: &[CompLayer],
+        comp: &CompList,
         context: &FrameContext,
     ) -> Result<&[u8], RunnerError> {
         let meta: Vec<OtherFrame> = others.iter().map(|(o, _)| *o).collect();
@@ -2889,7 +2943,9 @@ done"#;
                 kept: Kept::new(kept.to_vec()),
                 ..FrameContext::default()
             };
-            runner.bounds(1, at, &[], frame, &[], &context).unwrap_err()
+            runner
+                .bounds(1, at, &[], frame, &CompList::default(), &context)
+                .unwrap_err()
         };
         let mut first = start("spoilt");
         assert!(matches!(
