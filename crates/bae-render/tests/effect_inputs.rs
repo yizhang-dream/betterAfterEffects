@@ -37,7 +37,7 @@ fn def(match_name: &str) -> EffectDef {
 }
 
 /// Test effect: outputs the image it asked for. Param 1: layer, 2: stage
-/// (0 source, 1 masks, 2 effects & masks), 3: time offset in seconds, 4: read
+/// (0 source, 1 masks, 2 effects & masks, 3 before this effect), 3: time offset in seconds, 4: read
 /// all of its own masks instead.
 struct Read(EffectDef);
 
@@ -48,6 +48,10 @@ fn dependency(params: &EffectParams<'_>) -> Option<LayerDependency> {
     let stage = match params.popup(2) {
         Some(1) => LayerStage::Masks,
         Some(2) => LayerStage::EffectsAndMasks,
+        Some(3) => LayerStage::BeforeEffect {
+            effect: params.effect.path.clone(),
+            native_motion_blur: true,
+        },
         _ => LayerStage::Source,
     };
     let offset = params.float(3).unwrap_or(0.0);
@@ -476,6 +480,86 @@ fn a_layer_is_read_outside_its_time() {
     over.layers[1].content = LayerContent::None;
     let read = pixel(&mut r, &over, Some(&mut GoesOn(all)));
     assert_eq!(read, [[255, 0, 0, 255]; 2]);
+}
+
+/// Adjustment layers over a grey that gets brighter, each with an effect that shows what is
+/// below its layer a second later.
+fn waits(count: usize, time: Time) -> RenderComp {
+    let mut comp = RenderComp::new(p("/comps/main"), 64, 32);
+    comp.time = time;
+    let level = time.as_seconds() as f32 / 32.0;
+    comp.layers = (0..count)
+        .map(|i| {
+            let name = format!("wait{i}");
+            let mut layer = solid(&name, [1.0; 4]);
+            layer.adjustment = true;
+            layer.effects = vec![RenderEffect {
+                path: p(&format!("/comps/main/layers/{name}/effects/read")),
+                ..read(&name, 3, 1.0, false)
+            }];
+            layer
+        })
+        .chain([solid("grey", [level, level, level, 1.0])])
+        .collect();
+    comp
+}
+
+struct Waits(usize, Vec<Time>);
+
+impl CompFrames for Waits {
+    fn comp_at(&mut self, _: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        self.1.push(time);
+        Ok(Some(waits(self.0, time)))
+    }
+}
+
+/// What is below an adjustment layer at another time is planned once, however many above it
+/// come by it: else each layer more would double the work, and 24 never end.
+#[test]
+fn a_stack_that_reads_other_times_is_planned_once() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let count = 24;
+    let mut frames = Waits(count, Vec::new());
+    let [left, right] = pixel(&mut r, &waits(count, Time::ZERO), Some(&mut frames));
+    let level = (count as f32 / 32.0 * 255.0).round() as u8;
+    for shown in [left, right] {
+        assert!(
+            shown[0].abs_diff(level) <= 1 && shown[3] == 255,
+            "{shown:?}"
+        );
+    }
+    assert_eq!(frames.1.len(), count);
+}
+
+/// [`Later`], noting the times it is asked for.
+#[derive(Default)]
+struct Noted(Vec<Time>);
+
+impl CompFrames for Noted {
+    fn comp_at(&mut self, comp: &PrimPath, time: Time) -> Result<Option<RenderComp>, RenderError> {
+        self.0.push(time);
+        Later.comp_at(comp, time)
+    }
+}
+
+/// However many effects of a frame read another time, the comp is evaluated there once.
+#[test]
+fn another_time_is_evaluated_once_a_frame() {
+    let Some(gpu) = gpu() else { return };
+    let mut r = renderer(gpu);
+    let mut comp = scene(RED, read("a", 0, 1.0, false));
+    comp.layers[0].effects = (0..12)
+        .map(|i| RenderEffect {
+            path: p(&format!("/comps/main/layers/b/effects/read{i}")),
+            ..read("a", i % 3, 1.0 + (i / 6) as f64, false)
+        })
+        .collect();
+    let mut frames = Noted::default();
+    let [l, _] = pixel(&mut r, &comp, Some(&mut frames));
+    assert_eq!(l, [0, 255, 0, 255]);
+    let seconds: Vec<f64> = frames.0.iter().map(|t| t.as_seconds()).collect();
+    assert_eq!(seconds, [1.0, 2.0]);
 }
 
 #[test]
