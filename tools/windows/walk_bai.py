@@ -23,7 +23,8 @@ from use_mouse import Hand  # noqa: E402
 WORDS = {
     "zh-CN": {"Canvas": "画布", "New Document": "新建文档", "Create": "创建", "Layers": "图层", "Properties": "属性",
               "File": "文件", "Object": "对象", "Path": "路径", "Save as Illustrator File...": "存储为 Illustrator 文件...", "Swatches": "色板", "Evening": "傍晚",
-              "Artboards": "画板", "Window": "窗口"},
+              "Artboards": "画板", "Window": "窗口",
+              "Expand": "展开", "Select": "选择", "Edit": "编辑", "Effect": "效果"},
     "en": {},
 }
 
@@ -102,6 +103,47 @@ class Walk:
         return re.findall(r"transform:position: ([^\n]*)", self.tree("/drawings"))
 
 
+def layers(w):
+    """The Layers panel: opened, a row dragged under another, the whole layer selected by its square."""
+    hand = w.hand
+    tab = w.middle("Layers")
+    if not tab:
+        return w.step("layers", False, "there is no tab for the Layers panel")
+    hand.click(tab)
+    w.settle()
+    arrow = [n[1:] for n in w.seen() if n[0].endswith(" · " + w.word("Expand"))]
+    if arrow:
+        r = arrow[0]
+        hand.click(((r[0] + r[2]) / 2, (r[1] + r[3]) / 2))
+        w.settle()
+    w.step("layers", bool(arrow), "the layer opens: its objects are rows")
+    marks = [n[1:] for n in w.seen() if n[0].endswith(" · " + w.word("Select"))]
+    marks.sort(key=lambda r: r[1])
+    before = w.tree("/drawings")
+    if len(marks) > 3:
+        # (By their names, left of the squares.)
+        at = [((r[0] - 90), (r[1] + r[3]) / 2) for r in marks]
+        hand.drag(at[1], (at[3][0], at[3][1] + 6))
+        w.settle()
+    w.step("row_dragged", w.tree("/drawings") != before, "the topmost object goes under the third")
+    press("Ctrl+Z")
+    w.settle()
+    w.step("row_back", w.tree("/drawings") == before, "Ctrl+Z: it is back")
+    r = marks[0] if marks else (0, 0, 0, 0)
+    hand.click(((r[0] + r[2]) / 2, (r[1] + r[3]) / 2))
+    w.settle()
+    w.step("whole_layer", bool(marks), "the square of the layer selects all of it")
+    for menu in ("Edit", "Effect"):
+        at = w.middle(menu)
+        if at:
+            hand.click(at)
+            w.settle()
+            w.step("menu_" + menu.lower(), True, f"the {menu} menu")
+            press("Esc")
+    hand.click(w.middle("Properties") or w.canvas(0.95, 0.95))
+    w.settle()
+
+
 def tools(w):
     """What cuts, draws by hand and paints, on a place of its own below the rest."""
     hand = w.hand
@@ -132,6 +174,24 @@ def tools(w):
     hand.click(w.canvas(0.14, 0.22))
     w.settle()
     w.step("scissors", w.tree("/drawings") != before, "C and a click on the outline: it is open there")
+
+    # Copied, and pasted into the middle of what is seen; cut, and pasted in front.
+    press("V")
+    w.settle(0.8)
+    hand.click(w.canvas(0.55, 0.40))
+    w.settle()
+    n = paths()
+    press("Ctrl+C")
+    press("Ctrl+V")
+    w.settle()
+    w.step("pasted", paths() == n + 1, f"Ctrl+C, Ctrl+V: {paths() - n} path more")
+    press("Ctrl+X")
+    w.settle()
+    gone = paths()
+    press("Ctrl+F")
+    w.settle()
+    w.step("cut", (gone, paths()) == (n, n + 1), f"Ctrl+X: {n + 1 - gone} gone, Ctrl+F: {paths() - gone} back")
+    layers(w)
 
     n = paths()
     w.drag("N", (0.78, 0.10), (0.90, 0.20))
