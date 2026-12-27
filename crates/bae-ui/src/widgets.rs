@@ -1631,6 +1631,12 @@ pub fn timecode(frame: i64, fps: f64) -> String {
     TimeFormat::timecode(fps).format(frame)
 }
 
+/// A painter for the part `column` of a row: what is longer, or further in, ends at the column's
+/// edge and is not over the next one.
+pub fn in_column(p: &egui::Painter, column: Rect) -> egui::Painter {
+    p.with_clip_rect(p.clip_rect().intersect(column))
+}
+
 /// Paint text whose width is clipped with an ellipsis, e.g. column headers.
 pub fn clipped_text(
     p: &egui::Painter,
