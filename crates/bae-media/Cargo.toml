@@ -37,6 +37,7 @@ symphonia = { workspace = true, features = ["aac", "aiff", "flac", "isomp4", "mp
 thiserror.workspace = true
 tiff.workspace = true
 tracing.workspace = true
+weezl.workspace = true
 zune-jpeg.workspace = true
 
 [target.'cfg(windows)'.dependencies]

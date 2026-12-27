@@ -188,6 +188,8 @@ png = "0.18.1"
 # 08 reads TIFF directly (image's TIFF path drops AE's alpha, which is tagged
 # "unspecified"); same version image uses, no CCITT fax codec.
 tiff = { version = "0.11.3", default-features = false, features = ["deflate", "jpeg", "lzw"] }
+# The codes of GIFs; already in the app through tiff.
+weezl = { version = "0.1.12", default-features = false, features = ["alloc"] }
 zune-jpeg = "0.5.15"
 symphonia = { version = "0.6.1", default-features = false }
 cpal = "0.18.2"
