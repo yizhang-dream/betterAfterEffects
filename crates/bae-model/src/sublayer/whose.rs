@@ -24,7 +24,7 @@ use super::{
 use crate::attr::{AttrSpec, Expression, Keyframe};
 use crate::error::Result;
 use crate::event::Change;
-use crate::ids::AuthorId;
+use crate::ids::{AuthorId, SublayerId};
 use crate::op::Op;
 use crate::path::PrimPath;
 use crate::prim::Specifier;
@@ -510,10 +510,11 @@ impl Sublayer {
     }
 
     /// Which of `prims` something of others than `me`, not in it, goes by
-    /// ([`Self::refers_to`]) since `since`, and whose that is.
+    /// ([`Self::refers_to`]) since `since`, and whose that is. One goes by a path:
+    /// when two make the same name at once, theirs may be of the other prim.
     pub(crate) fn others_use(
         &self,
-        prims: &FxHashSet<PrimPath>,
+        prims: &FxHashMap<PrimPath, (&SublayerId, TreeID)>,
         me: &AuthorId,
         since: Lamport,
     ) -> Vec<(PrimPath, Option<AuthorId>)> {
@@ -521,13 +522,17 @@ impl Sublayer {
         let mut used = Vec::new();
         for (id, node) in &self.nodes {
             let mut uses = |of: &PrimPath, attr: &str, part: Part| {
-                let of = of.self_and_ancestors().find_map(|p| prims.get(p));
-                let of = of.filter(|of| !of.is_prefix_of(&node.path));
-                let Some(of) = of else {
+                let of = of.self_and_ancestors().find_map(|p| prims.get_key_value(p));
+                let of = of.filter(|(of, _)| !of.is_prefix_of(&node.path));
+                let Some((of, (layer, made))) = of else {
                     return;
                 };
                 let write = self.last_write(*id, attr, part);
-                if let Some(by) = reader.theirs(write.filter(|w| w.lamport > since), me) {
+                let write = write.filter(|w| w.lamport > since);
+                let Some(by) = reader.theirs(write, me) else {
+                    return;
+                };
+                if **layer != self.id || write.is_some_and(|w| self.knew(w, *made)) {
                     used.push((of.clone(), by));
                 }
             };
@@ -541,6 +546,15 @@ impl Sublayer {
             }
         }
         used
+    }
+
+    /// Whether who made `write` had the prim `made` in the project then.
+    fn knew(&self, write: Write, made: TreeID) -> bool {
+        let Some(change) = self.doc.inner().get_change_of(write) else {
+            return true;
+        };
+        let before = self.doc.frontiers_to_vv(&change.deps);
+        change.id.peer == made.peer || before.is_none_or(|vv| vv.includes_id(made.id()))
     }
 
     /// `old` of `spot`, or what there is instead of it by now, and the write that is.
