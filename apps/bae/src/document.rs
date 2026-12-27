@@ -1127,11 +1127,17 @@ impl Document {
         let changed = match inv.id.as_str() {
             ids::UNDO => {
                 label(stage.undo_label(&self.author));
-                stage.undo(&self.author).is_some()
+                let done = stage.undo(&self.author);
+                let changed = done.is_some();
+                self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
+                changed
             }
             ids::REDO => {
                 label(stage.redo_label(&self.author));
-                stage.redo(&self.author).is_some()
+                let done = stage.redo(&self.author);
+                let changed = done.is_some();
+                self.edit_notes = done.map(|event| event.notes).unwrap_or_default();
+                changed
             }
             ids::REVERT_PREVIEW => stage.end_preview().is_some(),
             id => {

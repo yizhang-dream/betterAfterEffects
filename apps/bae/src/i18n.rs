@@ -66,6 +66,30 @@ const ZH: &[(&str, &str)] = &[
         "{name} 正在编辑 {layer} ▸ {property}",
     ),
     (
+        "Left “{name}” as it is: {who} changed it since",
+        "“{name}”没有撤消：{who} 后来改过它，留着了",
+    ),
+    (
+        "Left “{name}” and {count} more as they are: {who} changed them since",
+        "“{name}”和另外 {count} 处没有撤消：{who} 后来改过，留着了",
+    ),
+    (
+        "Kept “{name}”: {who} worked on it since",
+        "“{name}”没有撤掉：{who} 后来在里面改过，留着了",
+    ),
+    (
+        "Kept “{name}” and {count} more: {who} worked on them since",
+        "“{name}”和另外 {count} 个没有撤掉：{who} 后来在里面改过，留着了",
+    ),
+    (
+        "Nothing to take back on “{name}”: {who} deleted it since",
+        "“{name}”没有可撤的：{who} 后来把它删了",
+    ),
+    (
+        "Nothing to take back on “{name}” and {count} more: {who} deleted them since",
+        "“{name}”和另外 {count} 个没有可撤的：{who} 后来把它们删了",
+    ),
+    (
         "Kept the current “{property}”: it changed after {agent} proposed it",
         "保留了现在的“{property}”：{agent} 提议之后它被改过",
     ),
@@ -769,6 +793,45 @@ mod tests {
         ] {
             assert!(ZH.iter().any(|(k, _)| *k == key), "{key}");
         }
+    }
+
+    #[test]
+    fn undo_says_why_it_left_something() {
+        use bae_model::{AuthorId, EditNote, PrimPath};
+        let mut stage = bae_model::Stage::new();
+        let reg = bae_model::CommandRegistry::with_builtins();
+        let layer = serde_json::json!({"path": "/a", "prim_type": "Layer"});
+        reg.execute(&mut stage, &AuthorId::system(), "prim.create", layer)
+            .unwrap();
+        let left = |path: &str, attr: Option<&str>| EditNote::Left {
+            path: PrimPath::new(path).unwrap(),
+            attr: attr.map(str::to_owned),
+            by: Some(AuthorId::new("user:bob").unwrap()),
+        };
+        let who = |by: Option<&AuthorId>| by.unwrap().as_str().replace("user:", "");
+        let value = left("/a", Some("transform:opacity"));
+        let says = |notes: &[EditNote]| crate::ui::left_notice(&stage, notes, who);
+        assert_eq!(
+            says(std::slice::from_ref(&value)),
+            "Left “Opacity” as it is: bob changed it since"
+        );
+        assert_eq!(
+            says(&[left("/a", None)]),
+            "Kept “a”: bob worked on it since"
+        );
+        assert_eq!(
+            says(&[left("/b", Some("transform:opacity"))]),
+            "Nothing to take back on “b”: bob deleted it since"
+        );
+        assert_eq!(
+            says(&[value, left("/a", Some("transform:scale"))]),
+            "Left “Opacity” and 1 more as they are: bob changed them since"
+        );
+        assert!(says(&[]).is_empty());
+        for (key, _) in ZH.iter().filter(|(k, _)| k.contains("{who}")) {
+            assert!(key.contains("{name}"), "{key}");
+        }
+        assert_eq!(ZH.iter().filter(|(k, _)| k.contains("{who}")).count(), 6);
     }
 
     #[test]

@@ -152,7 +152,7 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } => None,
+                EditNote::Hidden { .. } | EditNote::Left { .. } => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -198,6 +198,50 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
         )
     };
     taken.or_else(kept).or_else(hidden).unwrap_or_default()
+}
+
+/// The status bar text for what undo or redo left as it is, because somebody
+/// else changed it since or worked in it ([`bae_model::EditNote::Left`]):
+/// without it, undo would seem to be broken. `who`: what to call them.
+pub fn left_notice(
+    stage: &bae_model::Stage,
+    notes: &[bae_model::EditNote],
+    who: impl Fn(Option<&bae_model::AuthorId>) -> String,
+) -> String {
+    use bae_model::EditNote;
+    let left: Vec<_> = notes
+        .iter()
+        .filter_map(|n| match n {
+            EditNote::Left { path, attr, by } => Some((path, attr, by)),
+            _ => None,
+        })
+        .collect();
+    let Some((path, attr, by)) = left.first() else {
+        return String::new();
+    };
+    let there = stage.has_prim(path);
+    let (one, more) = match attr {
+        _ if !there => (
+            "Nothing to take back on “{name}”: {who} deleted it since",
+            "Nothing to take back on “{name}” and {count} more: {who} deleted them since",
+        ),
+        Some(_) => (
+            "Left “{name}” as it is: {who} changed it since",
+            "Left “{name}” and {count} more as they are: {who} changed them since",
+        ),
+        None => (
+            "Kept “{name}”: {who} worked on it since",
+            "Kept “{name}” and {count} more: {who} worked on them since",
+        ),
+    };
+    let name = match attr {
+        Some(attr) if there => bae_ui_motion::attr_display_name(stage, path, attr),
+        _ => bae_motion::query::display_name_of(stage, path),
+    };
+    let text = if left.len() == 1 { tr(one) } else { tr(more) };
+    text.replace("{name}", &name)
+        .replace("{who}", &who(by.as_ref()))
+        .replace("{count}", &(left.len() - 1).to_string())
 }
 
 /// The action of [`edit_notice`]'s text when it says edits are hidden under
