@@ -9,8 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-mod thumbnails;
-use thumbnails::{ResultImage, Thumbnails};
+use crate::thumbnails::{ResultImage, Thumbnails};
 
 use bae_ui::icons::{self, Icon};
 use bae_ui::theme::{self, color};
@@ -29,6 +28,15 @@ struct Entry {
     name: String,
     folder: bool,
     size: u64,
+}
+
+impl Entry {
+    fn icon(&self, p: &egui::Painter, rect: Rect) {
+        match self.folder {
+            true => icons::paint(p, rect, Icon::Folder, color::ICON),
+            false => crate::item_icon::Media::of_file(&self.path).paint(p, rect),
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -298,20 +306,8 @@ impl MediaBrowserPanel {
                     } else if resp.hovered() {
                         p.rect_filled(row, 0.0, Color32::from_white_alpha(8));
                     }
-                    let icon = if e.folder {
-                        Icon::Folder
-                    } else {
-                        Icon::Footage
-                    };
-                    icons::paint(
-                        &p,
-                        Rect::from_center_size(
-                            pos2(row.left() + 14.0, row.center().y),
-                            vec2(14.0, 14.0),
-                        ),
-                        icon,
-                        color::ICON,
-                    );
+                    let center = pos2(row.left() + 14.0, row.center().y);
+                    e.icon(&p, Rect::from_center_size(center, vec2(14.0, 14.0)));
                     p.text(
                         pos2(row.left() + 28.0, row.center().y),
                         Align2::LEFT_CENTER,
@@ -383,16 +379,7 @@ impl MediaBrowserPanel {
                                         Color32::WHITE,
                                     );
                                 } else {
-                                    icons::paint(
-                                        &p,
-                                        Rect::from_center_size(center, vec2(20.0, 20.0)),
-                                        if e.folder {
-                                            Icon::Folder
-                                        } else {
-                                            Icon::Footage
-                                        },
-                                        color::ICON,
-                                    );
+                                    e.icon(&p, Rect::from_center_size(center, vec2(20.0, 20.0)));
                                     if !e.folder
                                         && !self.previews.contains_key(&e.path)
                                         && !self.pending.contains(&e.path)

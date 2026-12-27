@@ -46,7 +46,7 @@ UI_PKG = (
 # Spectrum 1 workflow icons used by bae-ui (file names in dist/18/).
 WORKFLOW = [
     "Alert", "BookmarkSingle", "Brush", "Camera", "ChevronDoubleRight", "CloneStamp", "Crosshairs", "Delete", "Dolly",
-    "Effects", "Ellipse", "Erase", "Exposure", "Filmroll", "FlashOn", "Folder", "Hand",
+    "Effects", "Ellipse", "Erase", "Exposure", "FlashOn", "Folder", "Hand",
     "Home", "Label", "Link", "LockClosed", "LockOpen", "Move", "Orbit", "PinOn",
     "PlayCircle", "Polygon", "Rectangle", "RotateCW", "Sampler",
     "SaveFloppy", "Search", "Select", "Send", "ShowMenu", "Star", "StarOutline",
@@ -67,6 +67,8 @@ WORKFLOW = [
     "InfoOutline", "Settings", "Add",
     # The Curves effect's curve and pencil tools.
     "GraphTrend", "Draw",
+    # What an item of the project is: video, a picture, pictures in a row, sound, data.
+    "VideoFilled", "Image", "Images", "Audio", "FileData",
 ]
 # Large art (the empty Composition panel's buttons, the Home screen's line art): the 24 px set (dist/24), whose
 # strokes are thinner for their size.

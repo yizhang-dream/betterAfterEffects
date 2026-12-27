@@ -86,7 +86,7 @@ fn several(n: usize) -> String {
 }
 
 /// How many layers show `item`, in how many comps.
-fn usage(stage: &Stage, item: &PrimPath) -> (usize, usize) {
+pub(crate) fn usage(stage: &Stage, item: &PrimPath) -> (usize, usize) {
     let mut uses = 0;
     let mut comps = 0;
     for comp in query::comps(stage) {
