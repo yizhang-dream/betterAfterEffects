@@ -3,8 +3,8 @@
     python tools/windows/walk_bai.py path/to/bai.exe out_folder [--lang zh-CN]
 
 Makes a document, draws with the tools, moves, undoes, groups, joins, types, changes a number in a panel,
-saves as an .ai file and as a project, ends, starts again and opens both: all with SendInput, a picture
-after every step. What the project has afterwards is asked for over BAE's agent port, what the panels show
+paints, cuts, draws by hand, drags a guide out of the ruler, saves as an .ai file and as a project, ends,
+starts again and opens both: all with SendInput, a picture after every step. What the project has afterwards is asked for over BAE's agent port, what the panels show
 over Windows' accessibility (needs comtypes). Takes the keyboard and the pointer: only for a computer nobody
 uses. Prints a RESULT line for each step; ends with 1 where one is not as it should be.
 """
@@ -22,7 +22,8 @@ from use_mouse import Hand  # noqa: E402
 
 WORDS = {
     "zh-CN": {"Canvas": "画布", "New Document": "新建文档", "Create": "创建", "Layers": "图层", "Properties": "属性",
-              "File": "文件", "Object": "对象", "Path": "路径", "Save as Illustrator File...": "存储为 Illustrator 文件..."},
+              "File": "文件", "Object": "对象", "Path": "路径", "Save as Illustrator File...": "存储为 Illustrator 文件...", "Swatches": "色板", "Evening": "傍晚",
+              "Artboards": "画板", "Window": "窗口"},
     "en": {},
 }
 
@@ -101,6 +102,78 @@ class Walk:
         return re.findall(r"transform:position: ([^\n]*)", self.tree("/drawings"))
 
 
+def tools(w):
+    """What cuts, draws by hand and paints, on a place of its own below the rest."""
+    hand = w.hand
+
+    def paths():
+        return w.count("ArtPath")
+
+    # Two rectangles over one another: the first is painted, its outline gets a point and is cut.
+    w.drag("M", (0.10, 0.10), (0.18, 0.22))
+    before = w.tree("/drawings")
+    tile = w.middle("Evening")
+    if tile:
+        hand.click(tile)
+        w.settle()
+    w.step("swatch", tile and w.tree("/drawings") != before, "a click on a swatch paints what is selected")
+    before = w.tree("/drawings")
+    w.drag("G", (0.10, 0.10), (0.18, 0.22))
+    w.step("gradient", w.tree("/drawings") != before, "G and a drag: the gradient goes from there to there")
+    before = w.tree("/drawings")
+    press("=")
+    w.settle(0.8)
+    hand.click(w.canvas(0.14, 0.10))
+    w.settle()
+    w.step("add_anchor", w.tree("/drawings") != before, "+ and a click on the outline: one more anchor")
+    before = w.tree("/drawings")
+    press("C")
+    w.settle(0.8)
+    hand.click(w.canvas(0.14, 0.22))
+    w.settle()
+    w.step("scissors", w.tree("/drawings") != before, "C and a click on the outline: it is open there")
+
+    n = paths()
+    w.drag("N", (0.78, 0.10), (0.90, 0.20))
+    w.step("pencil", paths() == n + 1, f"N and a drag: {paths() - n} path more")
+    w.drag("B", (0.78, 0.25), (0.90, 0.35))
+    w.step("paintbrush", paths() == n + 2, f"B and a drag: {paths() - n} paths more")
+
+    # Two that overlap become one with a drag over both.
+    w.drag("M", (0.76, 0.70), (0.84, 0.85))
+    first = paths()
+    w.drag("M", (0.80, 0.75), (0.90, 0.90))
+    hand.click(w.canvas(0.70, 0.95))
+    press("V")
+    w.settle(0.8)
+    hand.drag(w.canvas(0.74, 0.67), w.canvas(0.92, 0.93))
+    w.settle()
+    press("Shift+M")
+    w.settle(0.8)
+    hand.drag(w.canvas(0.78, 0.72), w.canvas(0.88, 0.88))
+    w.settle()
+    w.step("shape_builder", paths() == first, f"Shift+M and a drag over two: {paths() - first + 1} is left")
+
+    # A guide out of the ruler above, and what is dragged is held by it.
+    press("Ctrl+R")
+    w.settle()
+    guides = len(re.findall(r"\bguide: true", w.tree("/drawings")))
+    hand.drag((w.canvas(0.5, 0)[0], w.canvas(0.5, 0)[1] + 6), w.canvas(0.5, 0.58))
+    w.settle()
+    now = len(re.findall(r"\bguide: true", w.tree("/drawings")))
+    w.step("guide", now == guides + 1, f"Ctrl+R and a drag out of the ruler: {now - guides} guide more")
+    press("V")
+    menu = w.middle("Window")
+    if menu:
+        hand.click(menu)
+        w.settle()
+        line = w.middle("Artboards")
+        if line:
+            hand.click(line)
+            w.settle()
+    w.step("artboards", w.rect("Artboards"), "Window > Artboards")
+
+
 def walk(w, saved, project):
     hand = w.hand
     w.step("empty", w.middle("New Document"), "nothing is open: a button for a new document")
@@ -174,6 +247,8 @@ def walk(w, saved, project):
 
     # A wheel zooms with Alt, the panels are there.
     w.step("panels", w.rect("Layers") and w.rect("Properties"), "Layers and Properties are there")
+
+    tools(w)
 
     # Kept: as a project, and as an .ai file from the menu.
     press("Ctrl+S")
