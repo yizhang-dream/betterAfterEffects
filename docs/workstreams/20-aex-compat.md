@@ -202,6 +202,7 @@
 - [x] Windows 实机验证 FMT Liquid Glass（2026-12-15）。脚本可读写并保存图层注释，重复同步时复用同一个背景取样层。二维文字和形状上的 SmartFX 在实际引用其他图层时按合成坐标取样，以完整图层尺寸作为参考。SmartFX 的二维文字、形状边界向外取整，边界为空时采用输入的全分辨率尺寸。MCP 快照刷新沿用 #977。验证了 1280×720 彩条上的圆形折射和 4K Deep Glow 2 的 30 帧预读，后者复用 29 帧、丢弃 0 帧。
 - [x] 插件的空闲时间和 AEGP_ExecuteScript（2026-12-14；FMT Liquid Glass 靠它在下面建背景层）：
   - 插件注册的空闲回调（AEGP_RegisterIdleHook）现在会被调用。BAE 在界面线程的空闲时，给要了空闲时间的插件发送当前合成和工程的时间戳；只在它们变了以后才发。插件正在渲染时跳过，下一次再给，界面不会等渲染。
+  - 界面线程不等回调（2026-12-27，#2642）：每个插件的空闲时间在它自己的线程上过，只有它要跑的脚本回到界面线程。界面正好要画用到它的画面时，最多等 8 毫秒，等不到就留着上一张，回调完了再画，或者交给预览线程去画。250 毫秒以上的写进日志；连着 3 次没有回应，这次运行里不再给它空闲时间。
   - 回调里的 AEGP_ExecuteScript 通过 runner 交给 BAE，在 ExtendScript 的 main 引擎里运行，和 AE 一样，也和 CEP 的 evalScript 走同一条路。结果和错误按 AE 的格式放进 MemHandle（UTF-8，或者平台编码），alert 照常显示。
   - 脚本改了工程后，BAE 把新的时间戳一起返回。插件随后再取时间戳（AEGP_GetCurrentTimestamp）时拿到的是新的，所以不会因为自己的改动再跑一次。
   - 补上了 Memory suite v1、Item suite 的 GetActiveItem / GetItemType、Render suite 的 GetCurrentTimestamp。不在空闲时间里调用 ExecuteScript 会报“不支持”（AE 也只在主线程上执行）。
