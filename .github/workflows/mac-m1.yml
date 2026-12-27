@@ -1,0 +1,58 @@
+name: tmp slow mac
+on: { push: { branches: ['tmp/slow-mac-m1'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/slow-mac-m1', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, RUST_BACKTRACE: 1, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16, CARGO_PROFILE_RELEASE_DEBUG: line-tables-only, CARGO_PROFILE_RELEASE_STRIP: 'false' }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-mac, cache-on-failure: true }
+      - name: build
+        run: |
+          mkdir -p $HOME/r out; set -o pipefail
+          cargo build --locked --release -p bae -p bae-aex-runner 2>&1 | grep -vE "^ *(Compiling|Downloaded|Downloading) " | tail -60 | tee $HOME/r/log.txt
+          cp target/release/bae target/release/bae-aex-runner out/ && (cp -R target/release/bae.dSYM out/ || true) && tar czf bae-mac.tgz -C out .
+      - uses: actions/upload-artifact@v4
+        with: { name: bae-mac, path: bae-mac.tgz, retention-days: 2 }
+      - name: run
+        if: always()
+        run: |
+          true
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-effects --lib puppet
+          Q
+          ( cargo test --locked --release -p bae-effects --lib puppet ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-effects --test puppet --test time --test color_3 --test distort
+          Q
+          ( cargo test --locked --release -p bae-effects --test puppet --test time --test color_3 --test distort ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-render --test eval --test effect_inputs
+          Q
+          ( cargo test --locked --release -p bae-render --test eval --test effect_inputs ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-render --lib
+          Q
+          ( cargo test --locked --release -p bae-render --lib ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-interop-psd
+          Q
+          ( cargo test --locked --release -p bae-interop-psd ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo test --locked --release -p bae-media --lib -- psd compact
+          Q
+          ( cargo test --locked --release -p bae-media --lib -- psd compact ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          { cat <<'Q'
+          ### cargo clippy --locked --release -p bae-model -p bae-anim -p bae-effects -p bae-render -p bae-aex -p bae-interop-ae -p bae-interop-psd -p bae-media -p bae-motion -p bae-ui-motion --all-targets -- -D warnings
+          Q
+          ( cargo clippy --locked --release -p bae-model -p bae-anim -p bae-effects -p bae-render -p bae-aex -p bae-interop-ae -p bae-interop-psd -p bae-media -p bae-motion -p bae-ui-motion --all-targets -- -D warnings ) 2>&1; echo "### EXIT $?"; } | grep -vE "^ *(Compiling|Downloaded|Downloading|Checking|Updating|Locking|Adding) |\.\.\. ok$" >> $HOME/r/log.txt
+          echo DONE >> $HOME/r/log.txt; tail -60 $HOME/r/log.txt
+      - name: result
+        if: always()
+        run: |
+          cd $HOME/r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-m1
