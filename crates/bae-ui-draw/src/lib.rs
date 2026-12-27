@@ -349,6 +349,8 @@ mod tests {
             assert!(bae_ui::i18n::has_translation(&kind.title), "{}", kind.title);
         }
         assert!(bae_ui::i18n::has_translation(&preset.title));
+        // (What everything says that is still to be made.)
+        assert!(bae_ui::i18n::has_translation("Not done yet"));
         assert!(keymap().conflicts().is_empty());
         let commands = app.registry::<dyn bae_model::DynCommand>().snapshot();
         let own = |id: &str| {
