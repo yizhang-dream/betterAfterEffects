@@ -1,0 +1,24 @@
+name: tmp final-win
+on: { push: { branches: ['tmp/sg-final-win'] } }
+permissions: { contents: read }
+concurrency: { group: sg-final-win, cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_PROFILE_TEST_DEBUG: line-tables-only, RUST_BACKTRACE: 1 }
+jobs:
+  t:
+    strategy: { fail-fast: false, matrix: { os: [windows-latest] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: 'tmp-sg-bae', save-if: true, cache-on-failure: true }
+      - run: |
+          set +e +o pipefail; R=0
+          t() { echo "=== $*"; cargo test --locked "$@" > out.txt 2>&1 || R=1; grep -vE "^ +(Compiling|Downloaded|Downloading)|\.\.\. ok$|^$" out.txt | tail -60; }
+          t -p bae-motion
+          t -p bae --test without_a_window
+          t -p bae --test render_comp
+          echo "=== clippy"; cargo clippy --locked -p bae-model -p bae-package -p bae-agent -p bae-motion -p bae-script -p bae-interop-ae -p bae-render -p bae-media -p bae-import -p bae-ui-motion -p bae --all-targets -- -D warnings > out.txt 2>&1 || R=1; grep -vE "^ +(Compiling|Checking|Downloaded|Downloading)" out.txt | tail -80
+          exit $R
