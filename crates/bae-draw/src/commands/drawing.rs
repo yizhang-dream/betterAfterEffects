@@ -105,7 +105,7 @@ impl Command for CreateDrawing {
         }
         let mut artboards = Vec::with_capacity(new.len());
         for new in new {
-            artboards.push(artboard::add(tx, &path, new, None)?);
+            artboards.push(artboard::add(tx, &path, new, None, None)?);
         }
         for all in p.swatches {
             build::swatches(tx, &path, all.group, all.swatches)?;
