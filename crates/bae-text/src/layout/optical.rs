@@ -3,8 +3,9 @@
 //! 99 x 99 pairs of ten real ones (`tests/ae/optical.jsx`), in 1/1000 em:
 //!
 //! * The gap of a pair is the least one of the rows both characters have, or less where a corner
-//!   comes nearer from another row (a step up or down counts as one aside). Without a common row
-//!   it is the least of all rows, a step up counting a fifth.
+//!   comes nearer from another row (a step up or down counts as one aside), but only from the
+//!   baseline to a little above the small letters: an r goes under the bar of a T, a dash not
+//!   into a C. Without a common row it is the least of all rows, a step up counting a fifth.
 //! * 0.55 of it goes, and 0.45 of the gap the font has between two O comes in its place (two o
 //!   for a small letter of the Latin alphabet; of each character's own font).
 //! * Straight sides are set farther apart than round ones: by what the gap of most rows (60 %)
@@ -29,12 +30,13 @@ const FONT: f64 = 0.45;
 const NO_LETTER: f64 = 144.;
 
 /// The room beside an outline, row by row: from where the character begins to it, and from it to
-/// where the next begins. And with the nearer rows seen aslant.
+/// where the next begins. With the nearer rows seen aslant, too: from all rows, and from those
+/// of the small letters alone.
 struct Sides {
     left: [f32; ROWS],
     right: [f32; ROWS],
-    near_left: [f32; ROWS],
-    near_right: [f32; ROWS],
+    near: [[f32; ROWS]; 2],
+    low: [[f32; ROWS]; 2],
 }
 
 /// `side` with each row as near as another is and the way there, `slope` for each step aside.
@@ -50,8 +52,9 @@ fn aslant(side: &[f32; ROWS], slope: f64) -> [f32; ROWS] {
 }
 
 impl Sides {
-    /// Those of an outline in units of 1/1000 em, in a character `advance` wide.
-    fn of(outline: &kurbo::BezPath, advance: f64) -> Option<Self> {
+    /// Those of an outline in units of 1/1000 em, in a character `advance` wide of a font whose
+    /// small letters are `small` high.
+    fn of(outline: &kurbo::BezPath, advance: f64, small: f64) -> Option<Self> {
         let (mut least, mut most) = ([f64::INFINITY; ROWS], [f64::NEG_INFINITY; ROWS]);
         let mut line = |a: Point, b: Point| {
             let (a, b) = if a.y <= b.y { (a, b) } else { (b, a) };
@@ -99,9 +102,19 @@ impl Sides {
                 NONE
             }
         });
+        let of_small = |side: &[f32; ROWS]| {
+            let mut low = *side;
+            for (i, x) in low.iter_mut().enumerate() {
+                let y = LOWEST + ROW * i as f64;
+                if y < -2. * ROW || y >= small + 5. * ROW {
+                    *x = NONE;
+                }
+            }
+            aslant(&low, 1.)
+        };
         Some(Self {
-            near_left: aslant(&left, 1.),
-            near_right: aslant(&right, 1.),
+            near: [aslant(&left, 1.), aslant(&right, 1.)],
+            low: [of_small(&left), of_small(&right)],
             left,
             right,
         })
@@ -117,27 +130,35 @@ impl Sides {
             let gaps = self.right.iter().zip(steps).map(|(a, b)| a + b);
             return (f64::from(gaps.fold(NONE, f32::min)), None);
         };
+        let rows = first..=last;
+        let least = rows.clone().map(|y| {
+            let corner = self.low[1][y] + next.low[0][y];
+            corner.min(self.right[y] + next.left[y])
+        });
+        let least = least.fold(NONE, f32::min);
         let mut gaps = [0.; ROWS];
-        let gaps = &mut gaps[first..=last];
+        let gaps = &mut gaps[rows];
         for (y, gap) in (first..).zip(gaps.iter_mut()) {
-            *gap = self.near_right[y] + next.near_left[y];
+            *gap = (self.near[1][y] + next.near[0][y]).max(least);
         }
         gaps.sort_unstable_by(f32::total_cmp);
         let at = (gaps.len() - 1) as f64 * 0.6;
         let (i, part) = (at as usize, at.fract());
         let above = f64::from(gaps[(i + 1).min(gaps.len() - 1)]);
         let most = f64::from(gaps[i]) * (1. - part) + above * part;
-        let least = f64::from(gaps[0]);
+        let least = f64::from(least);
         (least, Some((most - least).min(130.)))
     }
 }
 
-/// The gap between two O, that between two o, and how much more the last is in most rows.
+/// The gap between two O, that between two o, and how much more the last is in most rows. And
+/// how high an x is.
 #[derive(Clone, Copy)]
 struct Letters {
     large: f64,
     small: f64,
     round: f64,
+    height: f64,
 }
 
 /// A character as it is set.
@@ -183,7 +204,7 @@ impl Optical {
         if let Some(known) = self.pairs.get(&key) {
             return *known;
         }
-        // (2 KB a character.)
+        // (3 KB a character.)
         if self.sides.len() > 2048 {
             self.sides.clear();
         }
@@ -199,12 +220,11 @@ impl Optical {
         let letters = [(a, faces[0], 1.), (b, faces[1], times)].map(|(l, face, times)| {
             let of = *(self.letters.entry(face)).or_insert_with(|| letters(l.font, l.coords));
             let gap = if l.is_small() { of.small } else { of.large };
+            let sides = self.sides.entry((face, l.glyph, times.to_bits()));
+            let glyph = GlyphId::new(l.glyph);
+            sides.or_insert_with(|| sides_of(l.font, l.coords, glyph, times, of.height));
             [gap * times, of.round * times]
         });
-        for (l, face, times) in [(a, faces[0], 1.), (b, faces[1], times)] {
-            let sides = self.sides.entry((face, l.glyph, times.to_bits()));
-            sides.or_insert_with(|| sides_of(l.font, l.coords, GlyphId::new(l.glyph), times));
-        }
         let known = |face, l: &Letter<'_>, times: f64| {
             let sides = self.sides.get(&(face, l.glyph, times.to_bits()))?;
             sides.as_deref()
@@ -218,12 +238,13 @@ impl Optical {
     }
 }
 
-fn sides_of(
+/// The outline of `glyph` in 1/1000 em, `times` larger, and its advance.
+fn outline_of(
     font: &FontData,
     coords: &[NormalizedCoord],
     glyph: GlyphId,
     times: f64,
-) -> Option<Box<Sides>> {
+) -> Option<(kurbo::BezPath, f64)> {
     let font = skrifa::FontRef::from_index(font.data.as_ref(), font.index).ok()?;
     let em = f64::from(
         font.metrics(Size::unscaled(), LocationRef::new(coords))
@@ -238,14 +259,29 @@ fn sides_of(
         .glyph_metrics(Size::unscaled(), location)
         .advance_width(glyph)?;
     let scale = 1000. / em.max(1.) * times;
-    let outline = Affine::scale(scale) * pen.0;
-    Sides::of(&outline, f64::from(advance) * scale).map(Box::new)
+    Some((Affine::scale(scale) * pen.0, f64::from(advance) * scale))
+}
+
+fn sides_of(
+    font: &FontData,
+    coords: &[NormalizedCoord],
+    glyph: GlyphId,
+    times: f64,
+    small: f64,
+) -> Option<Box<Sides>> {
+    let (outline, advance) = outline_of(font, coords, glyph, times)?;
+    Sides::of(&outline, advance, small * times).map(Box::new)
 }
 
 fn letters(font: &FontData, coords: &[NormalizedCoord]) -> Letters {
-    let between = |c: char| {
+    let glyph = |c: char| {
         let known = skrifa::FontRef::from_index(font.data.as_ref(), font.index).ok()?;
-        let sides = sides_of(font, coords, known.charmap().map(c)?, 1.)?;
+        known.charmap().map(c)
+    };
+    let x = glyph('x').and_then(|x| outline_of(font, coords, x, 1.));
+    let height = x.map_or(500., |(x, _)| kurbo::Shape::bounding_box(&x).y1);
+    let between = |c: char| {
+        let sides = sides_of(font, coords, glyph(c)?, 1., height)?;
         Some(sides.gap(&sides))
     };
     let (large, small) = (between('O'), between('o'));
@@ -254,5 +290,6 @@ fn letters(font: &FontData, coords: &[NormalizedCoord]) -> Letters {
         large: large.map_or(NO_LETTER, |of| of.0),
         small: small.map_or(NO_LETTER, |of| of.0),
         round: small.and_then(|of| of.1).unwrap_or(0.),
+        height,
     }
 }
