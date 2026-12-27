@@ -128,6 +128,9 @@ pub struct ProjectPanel {
     /// Edit ▸ Find: focus the search field next frame.
     focus_search: bool,
     rename: Option<(PrimPath, String)>,
+    picks: crate::pick::Picks<PrimPath>,
+    /// The pictures at the top, of the items that were selected.
+    pictures: crate::thumbnails::Pictures,
     /// Layer ▸ Reveal … in Project: the row to scroll to.
     scroll_to: Option<PrimPath>,
     /// Where the New Composition button was drawn (tests drop items on it).
@@ -278,6 +281,19 @@ pub(crate) fn item_kind(stage: &Stage, path: &PrimPath) -> Option<ItemKind> {
         })
     } else {
         None
+    }
+}
+
+/// The icon of what an item is.
+fn paint_kind(p: &egui::Painter, rect: Rect, stage: &Stage, item: &PrimPath, kind: ItemKind) {
+    match kind {
+        ItemKind::Folder => icons::paint(p, rect, Icon::Folder, color::ICON),
+        ItemKind::Comp => icons::paint(p, rect, Icon::Composition, color::ICON),
+        ItemKind::Footage | ItemKind::Solid => {
+            if let Some(item) = stage.prim(item) {
+                crate::item_icon::Media::of(&item).paint(p, rect);
+            }
+        }
     }
 }
 
@@ -447,73 +463,204 @@ impl ProjectPanel {
         out
     }
 
-    fn info_area(&self, ui: &mut Ui, cx: &PanelContext<'_>, selected: Option<&PrimPath>) {
-        // AE 26: a 114 × 64 pt thumbnail and three lines beside it, 108 pt
-        // above the search field.
+    fn info_area(&mut self, ui: &mut Ui, cx: &PanelContext<'_>, selected: Option<&PrimPath>) {
+        // AE 26: a 114 × 64 pt thumbnail and lines beside it, 108 pt above the search field.
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 108.0), Sense::hover());
         let p = ui.painter();
         let Some(path) = selected else {
             return;
         };
         let stage = cx.stage;
-        let x = if crate::prefs::current(cx.resources)
-            .bool("appearance.disable_thumbnails_in_project_panel")
-        {
-            rect.left() + 8.0
-        } else {
+        let (Some(kind), Some(item)) = (item_kind(stage, path), stage.prim(path)) else {
+            return;
+        };
+        let comp = query::comp_info(stage, path);
+        let pictures = !crate::prefs::current(cx.resources)
+            .bool("appearance.disable_thumbnails_in_project_panel");
+        let unavailable = self.unavailable.contains_key(path);
+        // AE: a missing item's thumbnail is its colour bars.
+        let view = (self.pictures).of(ui.ctx(), cx, path, pictures && !unavailable);
+        let (picture, facts) = view.map_or((None, None), |(p, f)| (p, Some(f)));
+        let mut x = rect.left() + 8.0;
+        if pictures {
             let thumb = Rect::from_min_size(rect.min + vec2(7.0, 2.0), vec2(114.0, 64.0));
-            if self.thumbnail_grid {
-                crate::viewer::checkerboard(p, thumb, cx.resources);
-            } else {
-                p.rect_filled(thumb, 1.0, color::FIELD);
-            }
-            let icon = match item_kind(stage, path) {
-                Some(ItemKind::Comp) => Icon::Composition,
-                Some(ItemKind::Folder) => Icon::Folder,
-                _ => Icon::Footage,
+            x = thumb.right() + 5.0;
+            p.rect_filled(thumb, 1.0, color::FIELD);
+            let back = |inside: Rect| {
+                if self.thumbnail_grid {
+                    crate::viewer::checkerboard(p, inside, cx.resources);
+                } else if let Some(comp) = &comp {
+                    let of = |v: f64| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+                    let [r, g, b, _] = comp.bg_color;
+                    p.rect_filled(inside, 0.0, egui::Color32::from_rgb(of(r), of(g), of(b)));
+                }
             };
-            // AE: a missing item's thumbnail is its colour bars.
-            if self.unavailable.contains_key(path) {
-                crate::footage_status::paint_icon(p, thumb.shrink(1.0));
-            } else {
-                icons::paint(
-                    p,
-                    Rect::from_center_size(thumb.center(), vec2(20.0, 20.0)),
-                    icon,
-                    color::ICON_DIM,
-                );
-            }
-            thumb.right() + 5.0
-        };
-        let mut y = rect.top() + 7.5;
-        let mut line = |text: String, c| {
-            p.text(pos2(x, y), Align2::LEFT_CENTER, text, theme::body(), c);
-            y += 13.0;
-        };
-        line(query::display_name_of(stage, path), color::TEXT_STRONG);
-        if let Some(info) = query::comp_info(stage, path) {
-            line(
-                format!(
-                    "{} x {} ({:.2})",
-                    info.width, info.height, info.pixel_aspect
-                ),
-                color::TEXT,
-            );
-            line(
-                format!(
-                    "Δ {}, {:.2} fps",
-                    common::duration_code(&info, info.duration),
-                    info.frame_rate.as_f64()
-                ),
-                color::TEXT,
-            );
-        } else if let Some(v) = stage.prim(path) {
-            let w = query::static_value(&v, "width").and_then(|v| v.as_f64());
-            let h = query::static_value(&v, "height").and_then(|v| v.as_f64());
-            if let (Some(w), Some(h)) = (w, h) {
-                line(format!("{w} x {h}"), color::TEXT);
+            let media = crate::item_icon::Media::of(&item);
+            match (picture, media) {
+                _ if unavailable => crate::footage_status::paint_icon(p, thumb.shrink(1.0)),
+                (Some(crate::thumbnails::Shown::Image(image)), _) => {
+                    let pixels = item.value("pixel_aspect").and_then(Value::as_f64);
+                    let size = image.size_vec2() * vec2(pixels.unwrap_or(1.0) as f32, 1.0);
+                    let fit = (thumb.width() / size.x).min(thumb.height() / size.y);
+                    let inside = Rect::from_center_size(thumb.center(), size * fit);
+                    back(inside);
+                    let all = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+                    p.image(image.id(), inside, all, egui::Color32::WHITE);
+                }
+                (Some(crate::thumbnails::Shown::Sound(peaks)), _) => sound(p, thumb, peaks),
+                (None, crate::item_icon::Media::Solid(fill)) if kind == ItemKind::Solid => {
+                    let (w, h) = item_size(stage, path).unwrap_or((1.0, 1.0));
+                    let size = vec2(w.max(1.0) as f32, h.max(1.0) as f32);
+                    let fit = (thumb.width() / size.x).min(thumb.height() / size.y);
+                    let inside = Rect::from_center_size(thumb.center(), size * fit);
+                    p.rect_filled(inside, 0.0, fill);
+                }
+                // Not made yet, or there is none.
+                (None, _) => {
+                    let icon = Rect::from_center_size(thumb.center(), vec2(24.0, 24.0));
+                    paint_kind(p, icon, stage, path, kind);
+                }
             }
         }
+        let name = query::display_name_of(stage, path);
+        let uses = match facts.map_or(0, |f| f.uses) {
+            0 => String::new(),
+            1 => tr(", used 1 time").to_owned(),
+            n => tr(", used @0 times").replace("@0", &n.to_string()),
+        };
+        let lines = info_lines(&item, comp.as_ref(), facts);
+        let mut y = rect.top() + 7.5;
+        let first = std::iter::once((format!("{name}{uses}"), color::TEXT_STRONG));
+        for (text, ink) in first.chain(lines.into_iter().map(|l| (l, color::TEXT))) {
+            let width = rect.right() - x - 4.0;
+            widgets::clipped_text(p, pos2(x, y), &text, theme::body(), ink, width);
+            y += 13.0;
+        }
+    }
+}
+
+/// What a sound looks like, its parts side by side.
+fn sound(p: &egui::Painter, rect: Rect, peaks: &[[f32; 2]]) {
+    let mut mesh = egui::Mesh::default();
+    let (middle, half) = (rect.center().y, rect.height() * 0.46);
+    let width = rect.width() / peaks.len().max(1) as f32;
+    for (i, [low, high]) in peaks.iter().enumerate() {
+        let at = |v: f32| middle - v.clamp(-1.0, 1.0) * half;
+        let left = rect.left() + i as f32 * width;
+        let bar = Rect::from_min_max(
+            pos2(left, at(*high) - 0.25),
+            pos2(left + width, at(*low) + 0.25),
+        );
+        mesh.add_colored_rect(bar, crate::item_icon::SOUND_COLOR);
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// The lines below an item's name, as AE 26 has them: size and pixel aspect, length and frame
+/// rate, colours and alpha, codec, sound.
+fn info_lines(
+    item: &bae_model::PrimView<'_>,
+    comp: Option<&query::CompInfo>,
+    facts: Option<&crate::thumbnails::Facts>,
+) -> Vec<String> {
+    use bae_media::AlphaMode;
+    let mut lines = Vec::new();
+    let number = |attr: &str| item.value(attr).and_then(Value::as_f64);
+    if let Some(info) = comp {
+        let (w, h, aspect) = (info.width, info.height, info.pixel_aspect);
+        lines.push(format!("{w} x {h} ({aspect:.2})"));
+        let (length, fps) = (
+            common::duration_code(info, info.duration),
+            info.frame_rate.as_f64(),
+        );
+        lines.push(format!("Δ {length}, {fps:.2} fps"));
+        return lines;
+    }
+    let size = number("width").zip(number("height"));
+    if let Some((w, h)) = size.filter(|(w, h)| *w > 0.0 && *h > 0.0) {
+        let aspect = number("pixel_aspect").unwrap_or(1.0);
+        lines.push(format!("{w} x {h} ({aspect:.2})"));
+    }
+    let still = bae_model::asset::is_still(item);
+    let length = bae_model::asset::item_duration(item).filter(|d| !still && *d > Time::ZERO);
+    if let Some(length) = length {
+        let rate = match item.value("frame_rate") {
+            Some(Value::FrameRate(rate)) => Some(*rate),
+            _ => None,
+        };
+        let shown = rate.unwrap_or(bae_model::FrameRate::FPS_30);
+        let code = widgets::timecode(shown.time_to_frame(length), shown.as_f64());
+        lines.push(match rate {
+            Some(rate) => format!("Δ {code}, {:.2} fps", rate.as_f64()),
+            None => format!("Δ {code}"),
+        });
+    }
+    let Some(facts) = facts else {
+        return lines;
+    };
+    if let Some((bits, float, alpha)) = facts.colors {
+        // (What it is interpreted as; the file only says whether there is an alpha channel.)
+        let mode = item.value("alpha_mode").and_then(Value::as_str);
+        let there = !matches!(alpha, AlphaMode::Opaque | AlphaMode::Ignore);
+        let alpha = match mode {
+            _ if !there => "",
+            Some("ignore") => "",
+            Some("premultiplied") => " (Premultiplied)",
+            _ => " (Straight)",
+        };
+        let colors = match (float, bits > 8, alpha.is_empty()) {
+            (true, _, true) => "Floating Point",
+            (true, _, false) => "Floating Point+",
+            (_, true, true) => "Trillions of Colors",
+            (_, true, false) => "Trillions of Colors+",
+            (_, _, true) => "Millions of Colors",
+            (_, _, false) => "Millions of Colors+",
+        };
+        lines.push(format!("{}{}", tr(colors), tr(alpha)));
+    }
+    if let Some(codec) = &facts.codec {
+        lines.push(codec_name(codec));
+    }
+    if let Some((rate, bits, channels)) = facts.sound {
+        let channels = match channels {
+            1 => tr("Mono").to_owned(),
+            2 => tr("Stereo").to_owned(),
+            n => tr("@0 channels").replace("@0", &n.to_string()),
+        };
+        let bits = bits.map(|b| tr("@0 bit").replace("@0", &b.to_string()));
+        let rate = format!("{:.3} kHz", f64::from(rate) / 1000.0);
+        let all = std::iter::once(rate).chain(bits).chain([channels]);
+        lines.push(all.collect::<Vec<_>>().join(" / "));
+    }
+    lines
+}
+
+/// The name people know a codec by.
+fn codec_name(codec: &str) -> String {
+    let (codec, more) = codec.split_once('/').unwrap_or((codec, ""));
+    let name = match codec {
+        "h264" => "H.264",
+        "hevc" => "H.265 (HEVC)",
+        "prores422proxy" => "Apple ProRes 422 Proxy",
+        "prores422lt" => "Apple ProRes 422 LT",
+        "prores422" => "Apple ProRes 422",
+        "prores422hq" => "Apple ProRes 422 HQ",
+        "prores4444" => "Apple ProRes 4444",
+        "prores4444xq" => "Apple ProRes 4444 XQ",
+        "animation" => "Animation",
+        "photoshop" => "Photoshop",
+        "exr" => "OpenEXR",
+        "webp" => "WebP",
+        short if short.len() <= 5 => return with_more(&short.to_uppercase(), more),
+        other => other,
+    };
+    with_more(name, more)
+}
+
+fn with_more(name: &str, more: &str) -> String {
+    match more {
+        "" => name.to_owned(),
+        more => format!("{name} ({})", more.to_uppercase()),
     }
 }
 
@@ -931,11 +1078,6 @@ impl Panel for ProjectPanel {
                         }
                     }
                     x += 14.0;
-                    let icon = match row.kind {
-                        ItemKind::Folder => Icon::Folder,
-                        ItemKind::Comp => Icon::Composition,
-                        ItemKind::Footage | ItemKind::Solid => Icon::Footage,
-                    };
                     let p = ui.painter();
                     let icon_rect = Rect::from_center_size(pos2(x + 9.5, rect.center().y), vec2(15.0, 15.0));
                     // AE: footage that cannot be shown has the colour-bars
@@ -944,7 +1086,7 @@ impl Panel for ProjectPanel {
                     if unavailable.is_some() {
                         crate::footage_status::paint_icon(p, icon_rect);
                     } else {
-                        icons::paint(p, icon_rect, icon, color::ICON);
+                        paint_kind(p, icon_rect, stage, &row.path, row.kind);
                     }
                     x += 21.0;
                     // The outline a drag carries (AE): the icon and the name column.
@@ -1004,16 +1146,9 @@ impl Panel for ProjectPanel {
                     );
                     if resp.clicked() {
                         let mods = ui.input(|i| i.modifiers);
+                        let shown: Vec<_> = rows.iter().map(|r| r.path.clone()).collect();
                         let mut s = session.lock();
-                        if mods.command || mods.shift {
-                            if let Some(i) = s.selected_items.iter().position(|p| p == &row.path) {
-                                s.selected_items.remove(i);
-                            } else {
-                                s.selected_items.push(row.path.clone());
-                            }
-                        } else {
-                            s.selected_items = vec![row.path.clone()];
-                        }
+                        self.picks.click(&mut s.selected_items, &shown, &row.path, mods);
                     }
                     if bae_ui::clicks::double_clicked(&resp) {
                         match row.kind {
@@ -1327,7 +1462,7 @@ impl Panel for ProjectPanel {
             self.focus_search = true;
             return true;
         }
-        // Down / Up (Shift adds): the next / previous row; Right / Left: open
+        // Down / Up (with Shift, all up to there): the next / previous row; Right / Left: open
         // / close the selected folders (AE's Project panel).
         if matches!(
             action.id.as_str(),
@@ -1339,23 +1474,11 @@ impl Panel for ProjectPanel {
                 .into_iter()
                 .map(|r| r.path)
                 .collect();
+            let down = action.id == crate::render_queue::keys::SELECT_NEXT;
+            let add = action.params["add"].as_bool() == Some(true);
             let mut s = session.lock();
-            let at = rows.iter().rposition(|r| s.selected_items.contains(r));
-            let next = match (at, action.id == crate::render_queue::keys::SELECT_NEXT) {
-                (Some(i), true) => (i + 1).min(rows.len().saturating_sub(1)),
-                (Some(i), false) => i.saturating_sub(1),
-                (None, true) => 0,
-                (None, false) => rows.len().saturating_sub(1),
-            };
-            if let Some(target) = rows.get(next).cloned() {
-                if action.params["add"].as_bool() == Some(true) {
-                    if !s.selected_items.contains(&target) {
-                        s.selected_items.push(target.clone());
-                    }
-                } else {
-                    s.selected_items = vec![target.clone()];
-                }
-                self.scroll_to = Some(target);
+            if let Some(seen) = self.picks.step(&mut s.selected_items, &rows, down, add) {
+                self.scroll_to = Some(seen);
             }
             return true;
         }
@@ -1531,6 +1654,21 @@ pub(crate) const ZH: &[(&str, &str)] = &[
     ("Hide This", "隐藏此项"),
     ("Rename This...", "重命名此项..."),
     ("Columns", "列数"),
+    // The lines beside the thumbnail (AE 26 zh_CN).
+    (", used 1 time", "，使用了 1 次"),
+    (", used @0 times", "，使用了 @0 次"),
+    ("Millions of Colors", "数百万种颜色"),
+    ("Millions of Colors+", "数百万种以上颜色"),
+    ("Trillions of Colors", "数万亿种颜色"),
+    ("Trillions of Colors+", "数万亿种以上颜色"),
+    ("Floating Point", "浮点"),
+    ("Floating Point+", "浮点+"),
+    (" (Straight)", "（直线）"),
+    (" (Premultiplied)", "（预乘）"),
+    ("Mono", "单声道"),
+    ("Stereo", "立体声"),
+    ("@0 bit", "@0 位"),
+    ("@0 channels", "@0 声道"),
 ];
 
 /// Registers this module's Chinese strings and panel (`MotionUiModule::build`).

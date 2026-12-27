@@ -2798,6 +2798,20 @@ pub(crate) mod keys {
 }
 
 impl RenderQueuePanel {
+    /// Changes the selection of the items `order`.
+    fn pick(
+        &mut self,
+        order: &[u64],
+        change: impl FnOnce(&mut crate::pick::Picks<u64>, &mut Vec<u64>),
+    ) {
+        let is = |id: &&u64| self.views.get(*id).is_some_and(|v| v.selected);
+        let mut selected: Vec<u64> = order.iter().filter(is).copied().collect();
+        change(&mut self.picks, &mut selected);
+        for id in order {
+            self.views.entry(*id).or_default().selected = selected.contains(id);
+        }
+    }
+
     /// (selected, twirled closed) of a render item's row.
     #[cfg(test)]
     pub(crate) fn view_state(&self, id: u64) -> (bool, bool) {
@@ -2820,24 +2834,11 @@ impl RenderQueuePanel {
             }
             keys::SELECT_NEXT | keys::SELECT_PREVIOUS => {
                 let order: Vec<u64> = queue.lock().items.iter().map(|i| i.id).collect();
-                let at = order
-                    .iter()
-                    .rposition(|id| self.views.get(id).is_some_and(|v| v.selected));
-                let next = match (at, inv.id == keys::SELECT_NEXT) {
-                    (Some(i), true) => (i + 1).min(order.len().saturating_sub(1)),
-                    (Some(i), false) => i.saturating_sub(1),
-                    (None, true) => 0,
-                    (None, false) => order.len().saturating_sub(1),
-                };
-                let Some(&target) = order.get(next) else {
-                    return true;
-                };
-                if inv.params["add"].as_bool() != Some(true) {
-                    for v in self.views.values_mut() {
-                        v.selected = false;
-                    }
-                }
-                self.views.entry(target).or_default().selected = true;
+                let add = inv.params["add"].as_bool() == Some(true);
+                let down = inv.id == keys::SELECT_NEXT;
+                self.pick(&order, |picks, selected| {
+                    picks.step(selected, &order, down, add);
+                });
             }
             keys::TWIRL_OPEN | keys::TWIRL_CLOSED => {
                 let open = inv.id == keys::TWIRL_OPEN;
@@ -2856,6 +2857,7 @@ pub struct RenderQueuePanel {
     columns: Columns,
     /// Twirl state of each render item.
     views: std::collections::HashMap<u64, ItemView>,
+    picks: crate::pick::Picks<u64>,
     /// The Current Render twirl / Info.
     details: bool,
     naming: Option<(u64, Option<usize>, NameDialog)>,
@@ -3163,14 +3165,11 @@ impl RenderQueuePanel {
                         );
                     });
                 }
-                if let Some((id, add)) = select {
-                    for (&other, view) in self.views.iter_mut() {
-                        if other == id {
-                            view.selected = !add || !view.selected;
-                        } else if !add {
-                            view.selected = false;
-                        }
-                    }
+                if let Some((id, mods)) = select {
+                    let order: Vec<u64> = q.items.iter().map(|i| i.id).collect();
+                    self.pick(&order, |picks, selected| {
+                        picks.click(selected, &order, &id, mods);
+                    });
                 }
                 if let Some((id, action)) = command {
                     match action {
@@ -3354,7 +3353,7 @@ fn item_ui(
     view: &mut ItemView,
     command: &mut Option<(u64, ItemAction)>,
     open: &mut Option<(u64, QueueLink)>,
-    select: &mut Option<(u64, bool)>,
+    select: &mut Option<(u64, egui::Modifiers)>,
 ) {
     let rendering = matches!(item.status, ItemStatus::Rendering { .. });
     let editable = matches!(
@@ -3386,8 +3385,11 @@ fn item_ui(
         ui.allocate_exact_size(egui::vec2(width, chrome::ROW_H), egui::Sense::click());
     let row_resp = row_resp.labeled(egui::WidgetType::Other, &item_ctx);
     if row_resp.clicked() || (row_resp.secondary_clicked() && !view.selected) {
-        let m = ui.input(|i| i.modifiers);
-        *select = Some((item.id, row_resp.clicked() && (m.shift || m.command)));
+        let mods = match row_resp.clicked() {
+            true => ui.input(|i| i.modifiers),
+            false => egui::Modifiers::NONE,
+        };
+        *select = Some((item.id, mods));
     }
     ui.painter().rect_filled(row, 0.0, chrome::ITEM_ROW);
     let mut x = row.left();
