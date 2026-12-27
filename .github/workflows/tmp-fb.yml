@@ -1,0 +1,28 @@
+name: tmp fb
+on: { push: { branches: ['tmp/fb-*'] } }
+permissions: { contents: write }
+concurrency: { group: 'fb-${{ github.ref }}', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', BAE_GPU_VALIDATION: '0', CARGO_PROFILE_RELEASE_LTO: 'false', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16' }
+jobs:
+  run:
+    runs-on: macos-15-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - shell: bash
+        run: true
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: fb-intel, cache-all-crates: true, save-if: true }
+      - shell: bash
+        run: |
+          bash -c 'rustup target add aarch64-apple-darwin; cargo build --locked --release -p bae --target aarch64-apple-darwin; mkdir -p out; cp target/aarch64-apple-darwin/release/bae out/; echo SHOW; ls -la out' > ../all.txt 2>&1 || echo "ENDED $?" >> ../all.txt
+      - if: always()
+        shell: bash
+        run: |
+          { grep -aE -A14 '^error|panicked|FAILED|test result|^warning|left:|right:|SHOW|ENDED' ../all.txt | cut -c1-300 | head -300 || true; echo "-- end"; tail -5 ../all.txt | cut -c1-300; } > ../r.txt
+          git config user.name tmp; git config user.email tmp@users.noreply.github.com
+          o=$(git hash-object -w --no-filters ../r.txt); t=$(printf '100644 blob %s\tresult.txt\n' "$o" | git mktree); git push -q -f origin "$(git commit-tree "$t" -m result):refs/heads/tmp/result-fb-all-intel2"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: out, path: 'out', retention-days: 2 }
