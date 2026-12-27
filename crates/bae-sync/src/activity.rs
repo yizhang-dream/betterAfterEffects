@@ -335,7 +335,9 @@ fn read_span(
                 author = op.author.cloned();
             }
             let touch = match op.target {
-                Target::Create(node, parent) => Touch::Created { node, parent },
+                Target::Create(node, parent) | Target::Revive(node, parent) => {
+                    Touch::Created { node, parent }
+                }
                 Target::Delete(node) => Touch::Deleted(node),
                 Target::Move(node) => Touch::Moved(node),
                 Target::Element {

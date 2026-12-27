@@ -365,6 +365,7 @@ impl Side {
                         add(&mut side.moved, n, op.author)
                     }
                     Target::Delete(n) => add(&mut side.deleted, n, op.author),
+                    Target::Revive(n, _) => _ = side.deleted.remove(&n),
                     Target::Create(_, Some(parent)) => add(&mut side.touched, parent, op.author),
                     _ => {}
                 }

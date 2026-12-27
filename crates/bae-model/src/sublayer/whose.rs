@@ -24,7 +24,7 @@ use super::{
 use crate::attr::{AttrSpec, Expression, Keyframe};
 use crate::error::Result;
 use crate::event::Change;
-use crate::ids::AuthorId;
+use crate::ids::{AuthorId, SublayerId};
 use crate::op::Op;
 use crate::path::PrimPath;
 use crate::prim::Specifier;
@@ -38,6 +38,7 @@ pub(crate) type Write = IdLp;
 /// each). Beyond, they are theirs who undid.
 const TOLD: usize = 512;
 const K_BACK: &str = "back";
+const K_REVIVED: &str = "revived";
 
 /// What of a prim (or of the sublayer's metadata) is somebody's, each on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -125,6 +126,8 @@ pub(crate) struct Whose {
     same: FxHashMap<Write, Option<Write>>,
     /// Those not yet told the others.
     fresh: BTreeMap<Lamport, Option<Write>>,
+    /// The moves among them that brought a deleted prim back.
+    revived: Vec<Lamport>,
     /// Where a write was taken back (or done again) while another covers it:
     /// what there is instead of it when that is taken away.
     instead: FxHashMap<Spot, (Old, Option<Write>)>,
@@ -152,8 +155,12 @@ impl Whose {
 
     /// `message` of a commit, with what it brings back.
     pub fn told(&mut self, message: &str) -> Option<String> {
-        let fresh = std::mem::take(&mut self.fresh);
-        if fresh.is_empty() || fresh.len() > TOLD {
+        let mut fresh = std::mem::take(&mut self.fresh);
+        let revived = std::mem::take(&mut self.revived);
+        if fresh.len() > TOLD {
+            fresh.clear();
+        }
+        if fresh.is_empty() && revived.is_empty() {
             return None;
         }
         let mut message: serde_json::Map<_, _> = serde_json::from_str(message).ok()?;
@@ -162,7 +169,16 @@ impl Whose {
             serde_json::json!([at, old.peer, old.lamport])
         });
         message.insert(K_BACK.into(), back.collect());
+        if !revived.is_empty() {
+            message.insert(K_REVIVED.into(), revived.into());
+        }
         Some(serde_json::Value::Object(message).to_string())
+    }
+
+    /// `write` brought back a deleted prim, put there by `old`.
+    pub fn revive(&mut self, write: Option<Write>, old: Option<Write>) {
+        self.bring(write, old);
+        self.revived.extend(write.map(|w| w.lamport));
     }
 
     /// Nothing was taken back while covered: undoing the last step needs no look
@@ -510,10 +526,11 @@ impl Sublayer {
     }
 
     /// Which of `prims` something of others than `me`, not in it, goes by
-    /// ([`Self::refers_to`]) since `since`, and whose that is.
+    /// ([`Self::refers_to`]) since `since`, and whose that is. One goes by a path:
+    /// when two make the same name at once, theirs may be of the other prim.
     pub(crate) fn others_use(
         &self,
-        prims: &FxHashSet<PrimPath>,
+        prims: &FxHashMap<PrimPath, (&SublayerId, TreeID)>,
         me: &AuthorId,
         since: Lamport,
     ) -> Vec<(PrimPath, Option<AuthorId>)> {
@@ -521,13 +538,17 @@ impl Sublayer {
         let mut used = Vec::new();
         for (id, node) in &self.nodes {
             let mut uses = |of: &PrimPath, attr: &str, part: Part| {
-                let of = of.self_and_ancestors().find_map(|p| prims.get(p));
-                let of = of.filter(|of| !of.is_prefix_of(&node.path));
-                let Some(of) = of else {
+                let of = of.self_and_ancestors().find_map(|p| prims.get_key_value(p));
+                let of = of.filter(|(of, _)| !of.is_prefix_of(&node.path));
+                let Some((of, (layer, made))) = of else {
                     return;
                 };
                 let write = self.last_write(*id, attr, part);
-                if let Some(by) = reader.theirs(write.filter(|w| w.lamport > since), me) {
+                let write = write.filter(|w| w.lamport > since);
+                let Some(by) = reader.theirs(write, me) else {
+                    return;
+                };
+                if **layer != self.id || write.is_some_and(|w| self.knew(w, *made)) {
                     used.push((of.clone(), by));
                 }
             };
@@ -541,6 +562,15 @@ impl Sublayer {
             }
         }
         used
+    }
+
+    /// Whether who made `write` had the prim `made` in the project then.
+    fn knew(&self, write: Write, made: TreeID) -> bool {
+        let Some(change) = self.doc.inner().get_change_of(write) else {
+            return true;
+        };
+        let before = self.doc.frontiers_to_vv(&change.deps);
+        change.id.peer == made.peer || before.is_none_or(|vv| vv.includes_id(made.id()))
     }
 
     /// `old` of `spot`, or what there is instead of it by now, and the write that is.

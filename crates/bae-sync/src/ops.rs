@@ -49,6 +49,9 @@ pub(crate) enum Target<'a> {
     /// A tree op on this node; `Create` carries the parent (`None`: top level).
     Create(TreeID, Option<TreeID>),
     Move(TreeID),
+    /// Undo brought the deleted prim back into this parent (a move in the
+    /// document).
+    Revive(TreeID, Option<TreeID>),
     Delete(TreeID),
     /// An attribute element; `value` is `None` for a delete.
     Element {
@@ -69,6 +72,7 @@ impl Target<'_> {
         match *self {
             Target::Create(n, _)
             | Target::Move(n)
+            | Target::Revive(n, _)
             | Target::Delete(n)
             | Target::Element { node: n, .. }
             | Target::Other(n)
@@ -131,14 +135,22 @@ impl<'d> Walker<'d> {
     pub fn walk(&mut self, span: IdSpan, mut f: impl FnMut(&OpInfo<'_>)) {
         for change in self.doc.export_json_in_id_span(span) {
             let (author, label) = parse_message(change.msg.as_deref());
+            let revived = revived(change.msg.as_deref());
             let rollback = label.as_deref().is_some_and(|l| l.starts_with(ROLLBACK));
             for op in &change.ops {
                 self.ops += 1;
+                let lamport =
+                    change.lamport + Lamport::try_from(op.counter - change.id.counter).unwrap_or(0);
                 let (target, key) = match &op.content {
                     JsonOpContent::Tree(t) => (
                         match t {
                             JsonTreeOp::Create { target, parent, .. } => {
                                 Target::Create(*target, *parent)
+                            }
+                            JsonTreeOp::Move { target, parent, .. }
+                                if revived.contains(&u64::from(lamport)) =>
+                            {
+                                Target::Revive(*target, *parent)
                             }
                             JsonTreeOp::Move { target, .. } => Target::Move(*target),
                             JsonTreeOp::Delete { target } => Target::Delete(*target),
@@ -196,8 +208,6 @@ impl<'d> Walker<'d> {
                         (target, k.map(|k| (&op.container, k)))
                     }
                 };
-                let lamport =
-                    change.lamport + Lamport::try_from(op.counter - change.id.counter).unwrap_or(0);
                 f(&OpInfo {
                     id: ID::new(change.id.peer, op.counter),
                     lamport,
@@ -293,6 +303,16 @@ fn parse_message(msg: Option<&str>) -> (Option<AuthorId>, Option<String>) {
         .and_then(|s| AuthorId::new(s).ok());
     let label = v.get("label").and_then(|l| l.as_str()).map(str::to_owned);
     (author, label)
+}
+
+/// The moves (by Lamport time) of a commit that brought deleted prims back
+/// (`bae_model`'s undo of a delete).
+fn revived(msg: Option<&str>) -> Vec<u64> {
+    let msg = msg.filter(|m| m.contains("\"revived\""));
+    let msg = msg.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok());
+    let list = msg.as_ref().and_then(|m| m["revived"].as_array());
+    let list = list.into_iter().flatten();
+    list.filter_map(serde_json::Value::as_u64).collect()
 }
 
 /// Author and Unix time (seconds) of the commit that holds op `id`.

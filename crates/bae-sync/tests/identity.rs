@@ -414,8 +414,8 @@ fn undo_of_delete_still_diffs_as_modified() {
         },
     );
     stage.undo(&w).unwrap();
-    // Undo re-created the prim: a new tree node.
-    assert_ne!(node(&stage, &layer("grp/x")), x);
+    // Undo brought back the prim itself.
+    assert_eq!(node(&stage, &layer("grp/x")), x);
     let now = ProjectVersion::current(&stage);
     assert_eq!(
         timeless(diff(&stage, &v1, &now).unwrap()),
@@ -531,15 +531,15 @@ fn assert_no_diff(stages: &[(&str, &Stage)], from: &ProjectVersion, to: &Project
 
 #[test]
 fn undoing_the_delete_of_a_suffixed_prim_changes_nothing() {
-    // `a` shows y as `shared_<peer>_<counter>`. Undoing its delete re-creates it
-    // (a new tree node) under that literal name: bae-model restores mirror names.
+    // `a` shows y as `shared_<peer>_<counter>`. Undoing its delete brings back
+    // the prim itself, which goes by that name as before.
     let mut c = collision();
     let shown = names(&c.a);
     let y_path = layer(&shown[2]);
     assert_eq!(node(&c.a, &y_path), c.y);
     delete(&mut c.a, &c.wa, y_path.clone());
     c.a.undo(&c.wa).unwrap();
-    assert_ne!(node(&c.a, &y_path), c.y);
+    assert_eq!(node(&c.a, &y_path), c.y);
     assert_eq!(names(&c.a), shown);
     let now = ProjectVersion::current(&c.a);
     sync(&mut [&mut c.a, &mut c.b]);

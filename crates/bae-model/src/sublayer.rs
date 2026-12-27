@@ -1718,7 +1718,7 @@ impl Sublayer {
         }
         let was = revert.marks.first().and_then(|m| m.was);
         let write = self.last_move(id);
-        self.whose.bring(write, was);
+        self.whose.revive(write, was);
         self.own_deletes.by_node.remove(&id);
         self.loosened.insert(parent);
         let mut changes = self.reread(Touched {

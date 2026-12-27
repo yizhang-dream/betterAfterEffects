@@ -367,14 +367,24 @@ fn undo_and_redo_count_as_our_edits() {
     );
     assert_eq!(na[0].result, value(80.0));
 
+    // It is b's now: redo leaves it, so there is nothing of ours to override.
     a.redo(t0 + 5 * S);
+    assert_eq!(a.value(&title(), "opacity"), Some(Value::Float(80.0)));
     b.bump(t0 + 5 * S, 3);
     b.apply(t0 + 5 * S, set(&title(), "opacity", 90.0));
     settle(&mut relay, &mut [&mut a, &mut b], t0 + 6 * S);
+    assert!(a.take_notices().is_empty());
+
+    a.apply(t0 + 7 * S, set(&title(), "opacity", 60.0));
+    a.undo(t0 + 8 * S);
+    a.redo(t0 + 9 * S);
+    b.bump(t0 + 9 * S, 5);
+    b.apply(t0 + 9 * S, set(&title(), "opacity", 95.0));
+    settle(&mut relay, &mut [&mut a, &mut b], t0 + 10 * S);
     let na = a.take_notices();
     assert_eq!(na.len(), 1, "{na:#?}");
     assert_eq!(na[0].ours, value(60.0));
-    assert_eq!(na[0].result, value(90.0));
+    assert_eq!(na[0].result, value(95.0));
 }
 
 #[test]

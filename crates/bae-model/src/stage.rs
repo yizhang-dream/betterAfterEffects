@@ -65,7 +65,8 @@ struct UndoEntry {
     left: Vec<(SublayerId, Revert)>,
     /// The group of the transactions that made it ([`Transaction::join_undo_group`]).
     group: Option<UndoGroup>,
-    /// When it was made ([`Stage::clock`]); no other step has the same.
+    /// When it was made ([`Stage::clock`]): its number, also after it was undone
+    /// and done again.
     at: u64,
     /// Since when all `edits` take back is as they expect, but for what others
     /// wrote since. 0: some of it was not when it was tried.
@@ -107,6 +108,8 @@ struct Ending<'a> {
     group: Option<(UndoGroup, bool)>,
     /// What undo and redo left before and are to try now.
     rest: Vec<(SublayerId, Revert)>,
+    /// The step it undoes or does again (0: it is a new one).
+    at: u64,
     of: Option<StepOf>,
     done: Reverted,
 }
@@ -804,6 +807,7 @@ impl Stage {
                     origin: EventOrigin::Local,
                     group: undo_group.map(|g| (g, undo_label.is_some())),
                     rest: Vec::new(),
+                    at: 0,
                     of: None,
                     done: Reverted {
                         back: inverse,
@@ -920,6 +924,7 @@ impl Stage {
             origin,
             group,
             rest,
+            at,
             of,
             done,
         } = step;
@@ -942,7 +947,7 @@ impl Stage {
                 edits: done.back.into_iter().rev().chain(rest).collect(),
                 left: done.left,
                 group: group.map(|(g, _)| g),
-                at: self.clock,
+                at: if at == 0 { self.clock } else { at },
                 of,
             };
             let undo = origin != EventOrigin::Undo || entry.of.is_some();
@@ -1063,6 +1068,7 @@ impl Stage {
                     origin,
                     group: None,
                     rest: entry.left,
+                    at: entry.at,
                     of: None,
                     done,
                 }))
@@ -1109,6 +1115,7 @@ impl Stage {
             origin,
             group: None,
             rest: entry.left,
+            at: 0,
             of: Some(of),
             done,
         }))
@@ -1137,6 +1144,7 @@ impl Stage {
             origin: EventOrigin::Undo,
             group: None,
             rest: Vec::new(),
+            at: 0,
             of: None,
             done,
         });
@@ -1439,8 +1447,9 @@ impl Stage {
             }
         }
         let since = made.iter().map(|m| m.since).min().unwrap_or(0);
-        let paths = made.iter().filter(|m| !m.way).map(|m| m.path.clone());
-        let paths: FxHashSet<PrimPath> = paths.collect();
+        let paths = made.iter().filter(|m| !m.way);
+        let paths = paths.map(|m| (m.path.clone(), (m.layer, m.node)));
+        let paths: FxHashMap<PrimPath, (&SublayerId, loro::TreeID)> = paths.collect();
         let mut used = FxHashMap::<PrimPath, Option<AuthorId>>::default();
         if !paths.is_empty() {
             let layers = self.sublayers.values();
@@ -1486,7 +1495,8 @@ impl Stage {
                 if m.way {
                     return None;
                 }
-                let why = made.iter().find_map(|other| match &other.stays {
+                let mut things = made.iter().filter(|other| !other.way);
+                let why = things.find_map(|other| match &other.stays {
                     Some((by, _)) if goes_by(other, m) => Some((by.clone(), false)),
                     Some((by, true)) if goes_by(m, other) => Some((by.clone(), true)),
                     _ => None,

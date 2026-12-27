@@ -1597,6 +1597,8 @@ fn summarize_layer(
             }
             match op.target {
                 Target::Create(n, parent) => created.push((n, parent)),
+                // (As if it had not been deleted.)
+                Target::Revive(n, _) => deleted.retain(|d| *d != n),
                 Target::Delete(n) => deleted.push(n),
                 Target::Element {
                     node,

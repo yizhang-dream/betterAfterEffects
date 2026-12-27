@@ -355,7 +355,7 @@ fn made_and_deleted(doc: &LoroDoc, entry: &Entry) -> (Vec<TreeID>, Vec<TreeID>) 
     let mut walker = Walker::new(doc);
     for &(peer, start, end) in &entry.spans {
         walker.walk(IdSpan::new(peer, start, end), |op| match op.target {
-            Target::Create(n, parent) => made.push((n, parent)),
+            Target::Create(n, parent) | Target::Revive(n, parent) => made.push((n, parent)),
             Target::Delete(n) => deleted.push(n),
             _ => {}
         });
