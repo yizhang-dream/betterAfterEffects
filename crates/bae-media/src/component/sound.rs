@@ -8,6 +8,11 @@ pub(crate) struct Sound {
     pub(crate) info: AudioInfo,
     swr: Ptr,
     format: i32,
+    /// The sound's first sample is this one of the source, which begins with the first
+    /// picture: silence before it, or (negative) what is not heard.
+    late: i64,
+    /// Decoded samples still to leave out.
+    skip: u64,
     start: u64,
     window: Vec<f32>,
     eof: bool,
@@ -23,10 +28,14 @@ impl Drop for Sound {
 impl Sound {
     pub(crate) fn open(path: &Path) -> Result<Self, MediaError> {
         let reader = Reader::open(path, 1, false, Default::default())?;
-        let info = reader
+        let mut info = reader
             .audio_info(reader.stream())
             .ok_or_else(|| MediaError::decode(path, "invalid audio stream"))?;
+        let late = (reader.after_picture() * f64::from(info.sample_rate)).round() as i64;
+        info.frame_count = (info.frame_count).map(|n| n.saturating_add_signed(late));
         Ok(Self {
+            late,
+            skip: late.min(0).unsigned_abs(),
             reader,
             info,
             swr: null_mut(),
@@ -37,6 +46,14 @@ impl Sound {
         })
     }
     fn decode(&mut self) -> Result<(), MediaError> {
+        let channels = self.info.channels as usize;
+        let end = self.start + (self.window.len() / channels) as u64;
+        let silence = (self.late.max(0) as u64).saturating_sub(end);
+        if silence > 0 {
+            let samples = silence.min(8192) as usize * channels;
+            self.window.resize(self.window.len() + samples, 0.);
+            return Ok(());
+        }
         let r = &mut self.reader;
         if !r.next()? {
             self.eof = true;
@@ -71,7 +88,6 @@ impl Sound {
                 r.check((r.api.swr_init)(self.swr))?;
                 self.format = f.format;
             }
-            let channels = self.info.channels as usize;
             let offset = self.window.len();
             let count = f.samples as usize * channels;
             self.window
@@ -82,6 +98,9 @@ impl Sound {
             let n = (r.api.swr_convert)(self.swr, &mut data, f.samples, f.extended, f.samples);
             r.check(n)?;
             self.window.truncate(offset + n as usize * channels);
+            let left_out = self.skip.min(n as u64);
+            (self.window).drain(offset..offset + left_out as usize * channels);
+            self.skip -= left_out;
         }
         Ok(())
     }
@@ -94,15 +113,26 @@ impl Sound {
             .saturating_add((self.window.len() / channels) as u64);
         if start < self.start || start > limit.saturating_add(rate * 2) {
             // Include decoder preroll before the requested sample.
+            let own = start.saturating_add_signed(self.late.saturating_neg());
             self.reader
-                .seek(start.saturating_sub(rate / 2) as f64 / rate as f64)?;
+                .seek(own.saturating_sub(rate / 2) as f64 / rate as f64)?;
             self.window.clear();
             self.eof = false;
-            self.decode()?;
-            self.start = self
-                .reader
-                .seconds()
-                .map_or(0, |s| (s * rate as f64).round() as u64);
+            self.skip = 0;
+            if (start as i64) < self.late {
+                // In the silence: the sound follows from its beginning.
+                self.start = start;
+            } else {
+                self.start = self.late.max(0) as u64;
+                self.decode()?;
+                let at = self.reader.seconds().unwrap_or(0.0) * rate as f64;
+                let at = at.round() as i64 + self.late;
+                self.start = at.max(0) as u64;
+                let early = at.min(0).unsigned_abs();
+                let held = (self.window.len() / channels) as u64;
+                self.window.drain(..early.min(held) as usize * channels);
+                self.skip = early.saturating_sub(held);
+            }
         }
         while !self.eof
             && self
