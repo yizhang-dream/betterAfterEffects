@@ -3506,7 +3506,7 @@ mod tests {
                 spec: (!spec.is_empty()).then(|| spec.clone()),
             };
             layer.apply(&op).unwrap();
-            layer.commit("edit");
+            layer.commit("edit", false);
             layer.doc.len_ops() - before
         };
         let key = |v: f64| Keyframe::linear(Value::Float(v));
@@ -3613,7 +3613,7 @@ mod tests {
                         index,
                     },
                 });
-                layer.commit("edit");
+                layer.commit("edit", false);
                 if next(4) != 0 {
                     continue;
                 }
@@ -3681,7 +3681,7 @@ mod tests {
                 index: None,
             })
             .unwrap();
-        layer.commit("make");
+        layer.commit("make", false);
         let mut copy =
             Sublayer::from_snapshot(SublayerId::root(), &layer.export_snapshot().unwrap()).unwrap();
         let synced = layer.version();
@@ -3691,7 +3691,7 @@ mod tests {
                 value: Some("1234".into()),
             })
             .unwrap();
-        layer.commit("meta");
+        layer.commit("meta", false);
         assert_eq!(layer.meta("cover x /c"), Some("1234"));
         assert!(set.changes.is_empty());
 
@@ -3726,12 +3726,12 @@ mod tests {
                 index: None,
             })
             .unwrap();
-        layer.commit("make");
+        layer.commit("make", false);
         let plain = layer.to_trees();
         // A later build's container.
         layer.doc().get_map("later").insert("k", "v").unwrap();
         layer.doc().get_map("later").insert("n", 2).unwrap();
-        layer.commit("later");
+        layer.commit("later", false);
 
         let mut read =
             Sublayer::from_snapshot(SublayerId::root(), &layer.export_snapshot().unwrap()).unwrap();
@@ -3742,7 +3742,7 @@ mod tests {
             value: Some(Value::Float(50.0)),
         })
         .unwrap();
-        read.commit("edit");
+        read.commit("edit", false);
         let saved = read.export_snapshot().unwrap();
         let doc = LoroDoc::new();
         doc.import(&saved).unwrap();
