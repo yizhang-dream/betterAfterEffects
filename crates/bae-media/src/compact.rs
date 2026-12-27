@@ -115,6 +115,51 @@ impl Compact {
             as_stored,
         }
     }
+
+    /// [`Self::of`] of a picture of which only a part was decoded
+    /// ([`MediaSource::decode_part`](crate::MediaSource::decode_part)).
+    pub fn of_part(frame: CpuFrame, part: Part, request: &FrameRequest) -> Self {
+        let alpha = request.alpha_override.unwrap_or(frame.alpha);
+        let opaque = matches!(alpha, AlphaMode::Opaque | AlphaMode::Ignore);
+        if opaque || !as_asked(request, alpha) {
+            // Then there is something everywhere.
+            return Self::of(part.filled(&frame), request);
+        }
+        let mut own = Self::of(frame, request);
+        let [x, y] = part.origin;
+        own.ink = own.ink.map(|ink| match ink {
+            [0, 0, 0, 0] => ink,
+            [left, top, right, bottom] => [left + x, top + y, right + x, bottom + y],
+        });
+        let [left, top] = own.part.map_or([0, 0], |own| own.origin);
+        own.part = Some(Part {
+            origin: [left + x, top + y],
+            picture: part.picture,
+        });
+        own
+    }
+}
+
+impl Part {
+    /// The whole picture, of which `frame` is this part.
+    fn filled(self, frame: &CpuFrame) -> CpuFrame {
+        let mut whole = CpuFrame {
+            width: self.picture[0],
+            height: self.picture[1],
+            data: Vec::new(),
+            color: frame.color.clone(),
+            ..*frame
+        };
+        whole.data = vec![0; whole.expected_len()];
+        let pixel = frame.format.bytes_per_pixel() as usize;
+        let [x, y] = self.origin.map(|v| v as usize);
+        let rows = whole.data.chunks_exact_mut(whole.width as usize * pixel);
+        let own = frame.data.chunks_exact(frame.width as usize * pixel);
+        for (row, own) in rows.skip(y).zip(own) {
+            row[x * pixel..][..own.len()].copy_from_slice(own);
+        }
+        whole
+    }
 }
 
 /// Premultiplies 8-bit pixels that are all either opaque or transparent. `false`:
@@ -195,6 +240,55 @@ mod tests {
         FrameRequest {
             compact: true,
             ..FrameRequest::new(0)
+        }
+    }
+
+    /// A picture of which only a part was decoded is what the whole picture is.
+    #[test]
+    fn a_part_is_as_good_as_the_picture() {
+        let formats = [
+            PixelFormat::Rgba8,
+            PixelFormat::Rgba16,
+            PixelFormat::Rgba32Float,
+        ];
+        for format in formats {
+            let pixel = format.bytes_per_pixel() as usize;
+            for places in [&[[40, 30], [60, 41]][..], &[[0, 0], [9, 5]], &[]] {
+                let mut whole = picture([200, 100], format, AlphaMode::Straight);
+                places
+                    .iter()
+                    .for_each(|at| set(&mut whole, *at, &vec![63; pixel]));
+                // As far as it goes, but for a pixel more to each side.
+                let part = Part {
+                    origin: if places.is_empty() || places[0] == [0, 0] {
+                        [0, 0]
+                    } else {
+                        [35, 20]
+                    },
+                    picture: [200, 100],
+                };
+                let mut frame = picture([70, 60], format, AlphaMode::Straight);
+                let [x, y] = part.origin.map(|v| v as usize);
+                places
+                    .iter()
+                    .for_each(|at| set(&mut frame, [at[0] - x, at[1] - y], &vec![63; pixel]));
+                assert_eq!(part.filled(&frame), whole);
+                let ignored = FrameRequest {
+                    alpha_override: Some(AlphaMode::Ignore),
+                    ..request()
+                };
+                for request in [request(), FrameRequest::new(0), ignored] {
+                    let of_part = Compact::of_part(frame.clone(), part, &request);
+                    let of_whole = Compact::of(whole.clone(), &request);
+                    let all = |c: &Compact| match c.part {
+                        Some(part) => part.filled(&c.frame),
+                        None => c.frame.clone(),
+                    };
+                    assert_eq!(all(&of_part), all(&of_whole), "{format:?} {places:?}");
+                    assert_eq!(of_part.ink, of_whole.ink);
+                    assert_eq!(of_part.as_stored, of_whole.as_stored);
+                }
+            }
         }
     }
 
