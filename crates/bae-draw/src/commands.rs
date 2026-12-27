@@ -13,6 +13,7 @@ mod look;
 mod order;
 mod path;
 mod pathfinder;
+mod paste;
 mod paths;
 mod points;
 mod swatch;
@@ -37,9 +38,10 @@ pub use artboard::{ArtboardLayout, NewArtboard};
 pub use builder::faces;
 pub use drawing::{ColorMode, DrawingOutput};
 pub use look::NewItem;
-pub use order::To;
+pub use order::{To, in_order};
 pub use path::AnchorChange;
 pub use pathfinder::{OffsetJoins, PathfinderHow};
+pub use paste::{Copied, copied};
 pub use paths::AverageAxis;
 pub use points::{DeletePoints, PointsOf, split};
 pub use swatch::{NewSwatch, NewSwatches, name_of as swatch_name};
@@ -58,6 +60,8 @@ pub fn register_commands(to: &mut CommandRegistry) -> Result<(), CommandError> {
     // Covers in part: `ai:menu/lock`, `ai:menu/hide`: the command only, no menu item
     to.register(art::UpdateArt)?;
     to.register(art::DeleteArt)?;
+    // Covers in part: `ai:menu/paste`, `ai:menu/pasteFront`, `ai:menu/pasteBack`, `ai:menu/pasteInPlace`: within the project, not from other programs
+    to.register(paste::PasteArt)?;
     // Covers in part: `ai:menu/transformmove`, `ai:menu/transformrotate`: the command only, no dialog
     // Covers in part: `ai:menu/transformreflect`, `ai:menu/transformscale`: the command only, no dialog
     // Covers in part: `ai:menu/transformshear`, `ai:menu/Transform3`: the command only, no dialog

@@ -227,7 +227,7 @@ impl Order {
 }
 
 /// Topmost first, as they are drawn.
-pub(super) fn in_order(stage: &Stage, objects: Vec<PrimPath>) -> Vec<PrimPath> {
+pub fn in_order(stage: &Stage, objects: Vec<PrimPath>) -> Vec<PrimPath> {
     let mut within: HashMap<PrimPath, HashMap<PrimPath, usize>> = HashMap::new();
     let mut key = |path: &PrimPath| {
         let mut key = Vec::new();

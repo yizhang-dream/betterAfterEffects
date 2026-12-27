@@ -49,7 +49,7 @@ const OBJECT: &[(&str, &str)] = &[
 ];
 const DASHES: &str = "stroke:dashes";
 /// The buttons of the Align panel, as the command calls them.
-const ALIGN: &[(&str, &str)] = &[
+pub const ALIGN: &[(&str, &str)] = &[
     ("left", "left"),
     ("center", "center"),
     ("right", "right"),
@@ -529,7 +529,8 @@ impl Side for Selected {
         let selection = json!(self.seen.selection);
         if let Some((_, how)) = ALIGN.iter().find(|(button, _)| *button == id) {
             let mut params = json!({"objects": selection, "how": how});
-            if self.to_artboard {
+            // (One alone goes to the artboard: AI-ALIGN-062 to 067.)
+            if self.to_artboard || self.seen.selection.len() == 1 {
                 params["to"] = json!(self.state.lock().board(cx.stage));
             }
             return cx.invoke_with("art.align", params);

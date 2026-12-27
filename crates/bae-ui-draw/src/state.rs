@@ -103,6 +103,7 @@ pub struct DrawState {
     tabs: Vec<PrimPath>,
     /// What of each is seen.
     pub looks: HashMap<PrimPath, Look>,
+    pub clipboard: crate::clip::Clipboard,
     /// Where the pointer is over the drawing.
     pub pointer: Option<Point>,
     /// Where new artwork goes.
@@ -170,6 +171,7 @@ impl Default for DrawState {
             closed: Vec::new(),
             tabs: Vec::new(),
             looks: HashMap::new(),
+            clipboard: Default::default(),
             pointer: None,
             layer: None,
             board: None,

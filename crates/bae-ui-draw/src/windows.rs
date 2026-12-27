@@ -259,7 +259,8 @@ pub fn register(app: &mut AppBuilder) {
     let mut commands = CommandRegistry::new();
     let known = bae_draw::register_commands(&mut commands);
     debug_assert!(known.is_ok(), "their names are different");
-    let commands = commands.infos().map(|i| i.id.clone()).collect();
+    let commands: HashSet<String> = commands.infos().map(|i| i.id.clone()).collect();
+    let known = commands.clone();
     let dialogs = Arc::new(TableDialogs::new(tables(), Dialogs { commands }));
     let registered = app
         .register_arc::<dyn DialogHost>(WORKSPACE, dialogs.clone())
@@ -315,8 +316,21 @@ pub fn register(app: &mut AppBuilder) {
             Some(on) => item.checked_when(move |cx| on(&state::of(cx.resources).lock())),
             None => item,
         };
+        // (No effect can be applied yet: its dialog would be one to look at.)
+        let effect = id.starts_with("draw.fx_") || id.starts_with("draw.ps_");
+        if effect && !known.contains("art.add_effect") {
+            let mut item = item;
+            item.action = format!("{id}.not_yet");
+            return item;
+        }
         let needs = crate::objects::ITEMS.iter().any(|i| i.id == id && i.needs);
-        match needs {
+        let copies = [crate::clip::CUT, crate::clip::COPY].contains(&item.action.as_str());
+        let pastes = crate::clip::ACTIONS.contains(&item.action.as_str());
+        if pastes && !copies {
+            let state = |cx: &bae_ui::menu::MenuContext<'_>| state::of(cx.resources);
+            return item.and_when(move |cx| !state(cx).lock().clipboard.is_empty());
+        }
+        match needs || copies {
             true => item.and_when(|cx| crate::objects::has_selection(cx.stage, cx.resources)),
             false => item,
         }
