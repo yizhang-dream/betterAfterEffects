@@ -217,7 +217,7 @@ pub fn param_def(p: &ParamDescriptor) -> ModelParam {
         ),
         ParamKind::ArbitraryData { default_flat, .. } => (
             ModelKind::ArbitraryData,
-            Some(Value::Bytes(default_flat.clone())),
+            Some(Value::Bytes(default_flat.clone().into())),
         ),
         ParamKind::Path { .. } => (ModelKind::Path, None),
         ParamKind::GroupStart => (ModelKind::GroupStart, None),

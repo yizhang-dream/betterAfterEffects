@@ -534,7 +534,7 @@ impl Module {
                     u.point3d_d.y_value,
                     u.point3d_d.z_value,
                 ]),
-                ae::PF_Param_ARBITRARY_DATA => Value::Bytes(self.flatten(i, u.arb_d.value)?),
+                ae::PF_Param_ARBITRARY_DATA => Value::Bytes(self.flatten(i, u.arb_d.value)?.into()),
                 _ => return Ok(None),
             }))
         }

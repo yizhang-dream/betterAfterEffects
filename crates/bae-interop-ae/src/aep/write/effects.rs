@@ -1007,7 +1007,7 @@ impl Chunks {
         stream.list(b"tdgp", props.end());
         let state = arbitrary_map::data(mn, &effect.spec.attrs).or(state);
         match value(effect, bae_model::effect::STATE_ATTR) {
-            Some(Value::Bytes(kept)) => stream.leaf(b"sdat", state.as_ref().unwrap_or(kept)),
+            Some(Value::Bytes(kept)) => stream.leaf(b"sdat", state.as_deref().unwrap_or(kept)),
             _ => {
                 if let Some(state) = state.or_else(|| defs.new_state(mn)) {
                     stream.leaf(b"sdat", &state);

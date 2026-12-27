@@ -7950,7 +7950,7 @@ pub(crate) mod tests {
         let module = super::dialog::tests::set_up("OwnData", own_data);
         let flat = |v: f64| v.to_ne_bytes().to_vec();
         let key = |time: i64, v: f64, hold: bool| {
-            let mut key = Keyframe::linear(Value::Bytes(flat(v)));
+            let mut key = Keyframe::linear(Value::Bytes(flat(v).into()));
             if hold {
                 key.interp_out = Interpolation::Hold;
             }
