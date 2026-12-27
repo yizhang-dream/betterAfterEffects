@@ -249,7 +249,7 @@ fn size(t: &PrimTree) -> (u16, u16) {
 /// A time as AE keeps a layer's start, in and out points: seconds as a
 /// fraction, `base` ticks when it falls on one, else the simplest fraction
 /// within one BAE time unit.
-fn time_pair(b: &mut [u8], at: usize, seconds: f64, base: u32) {
+pub(super) fn time_pair(b: &mut [u8], at: usize, seconds: f64, base: u32) {
     let ticks = seconds * f64::from(base);
     let exact = simplest_fraction(seconds.abs(), 1. / 705_600_000., u64::from(i32::MAX as u32))
         .filter(|(n, _)| (ticks - ticks.round()).abs() >= 1e-6 && *n <= i32::MAX as u32);
@@ -412,9 +412,9 @@ fn assign(
 /// The id a thing has in the project (0: none) where the one of the file
 /// (`ae:id`) is another, in an [`Interchange`] from [`with_ids`]. A project
 /// nothing was changed in is the same with its ids as without.
-const OWN_ID: &str = "ae:own_id";
+pub(super) const OWN_ID: &str = "ae:own_id";
 
-fn id_in(t: &PrimTree, attr: &str) -> Option<u32> {
+pub(super) fn id_in(t: &PrimTree, attr: &str) -> Option<u32> {
     let id = number(t, attr, 0.) as u32;
     (1..i32::MAX as u32).contains(&id).then_some(id)
 }

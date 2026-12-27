@@ -10,6 +10,7 @@ use bae_model::{Project, Stage};
 use bae_package::{AssetLocator, OpenedProject};
 
 use crate::files::{UNREAD_QUESTION, WITHOUT_QUESTION, same_path};
+use crate::view::ViewState;
 
 pub struct AepSource {
     path: PathBuf,
@@ -35,8 +36,9 @@ pub fn save_ae(
     path: &Path,
 ) -> anyhow::Result<Vec<String>> {
     let write = |without| {
-        let base_dir = project.base_dir();
-        write_aep(&project.stage, base_dir, source.as_ref(), without, path)
+        let (base_dir, view) = (project.base_dir(), ViewState::saved_in(&project.manifest));
+        let (view, source) = (view.as_ref(), source.as_ref());
+        write_aep(&project.stage, base_dir, view, source, without, path)
     };
     let mut lacks = Vec::new();
     let mut written = write(false);
@@ -70,6 +72,10 @@ pub fn load_ae(path: &Path, effects: EffectLookup<'_>) -> anyhow::Result<(Opened
     let mut model = export::export(&project.stage, &Default::default());
     // As it is saved again (`write_aep`): their files are there.
     aep::place_luts(&mut model, path);
+    // The comps that were open, as in a project of BAE's own.
+    if let Some(view) = ViewState::in_ae(&bytes, &project.stage) {
+        view.save_in(&mut project.manifest);
+    }
     let source = AepSource {
         path: path.to_owned(),
         bytes,
@@ -104,11 +110,13 @@ pub fn leave_ae(stage: &Stage) -> anyhow::Result<()> {
 }
 
 /// Writes the project `stage`, whose files are found from `base_dir`, as the AE project
-/// `path`; what to tell the user of it besides. `source` is the file it was read from or
-/// saved to last. With `without`, what an AE project cannot have is left out ([`AeRefused`]).
+/// `path`; what to tell the user of it besides. `view` is what is open of it (`None`: as in
+/// the file), `source` the file it was read from or saved to last. With `without`, what an AE
+/// project cannot have is left out ([`AeRefused`]).
 pub fn write_aep(
     stage: &Stage,
     base_dir: Option<&Path>,
+    view: Option<&ViewState>,
     source: Option<&AepSource>,
     without: bool,
     path: &Path,
@@ -116,12 +124,13 @@ pub fn write_aep(
     // Effects BAE has are matched by the registries the effect crates
     // published (as when opening an `.aep`).
     let effects = ae_effect_lookup(&bae_app::Resources::default());
-    write_aep_with(stage, base_dir, source, without, path, effects)
+    write_aep_with(stage, base_dir, view, source, without, path, effects)
 }
 
 fn write_aep_with(
     stage: &Stage,
     base_dir: Option<&Path>,
+    view: Option<&ViewState>,
     source: Option<&AepSource>,
     without: bool,
     path: &Path,
@@ -266,6 +275,9 @@ fn write_aep_with(
     }
     if let Some(back) = back {
         bytes = back.with_path_names(&model, bytes);
+    }
+    if let Some(open) = view.and_then(|v| aep::with_open_comps(&bytes, &v.for_ae(stage, &model))) {
+        bytes = open;
     }
     for (at, lut) in luts {
         let folder = at.parent().unwrap_or(path);
@@ -1350,6 +1362,7 @@ mod tests {
             write_aep_with(
                 &project.stage,
                 project.base_dir(),
+                None,
                 source,
                 false,
                 file,

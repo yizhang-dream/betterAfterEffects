@@ -2,6 +2,7 @@
 //! A binary project keeps its source file and the corresponding BAE model
 //! together. Both advance only after a successful replacement.
 use super::{Document, OpenedProject};
+use bae_host::view::ViewState;
 use bae_interop_ae::EffectLookup;
 use std::path::Path;
 
@@ -29,7 +30,9 @@ impl Document {
     /// it besides ([`Document::take_save_notes`]).
     pub(super) fn write_aep(&self, path: &Path) -> anyhow::Result<(AepSource, Vec<String>)> {
         let (base_dir, source) = (self.project.base_dir(), self.aep.as_ref());
-        bae_host::aep::write_aep(self.stage(), base_dir, source, self.ae_without, path)
+        let view = ViewState::saved_in(&self.project.manifest);
+        let (stage, view) = (self.stage(), view.as_ref());
+        bae_host::aep::write_aep(stage, base_dir, view, source, self.ae_without, path)
     }
 }
 
