@@ -1,0 +1,23 @@
+name: tmp import ae
+on: { push: { branches: ['tmp/import-ae-prefs'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_DEV_DEBUG: '0', CARGO_PROFILE_TEST_DEBUG: line-tables-only, BAE_GPU_VALIDATION: '0' }
+jobs:
+  run:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: x86_64-pc-windows-msvc-build, cache-all-crates: true, save-if: false }
+      - if: '!cancelled()'
+        run: "set -o pipefail; echo \"### cargo test --locked -p bae-host --lib ae_prefs\" >> ../out.txt; { cargo test --locked -p bae-host --lib ae_prefs; } 2>&1 | tee -a ../out.txt"
+      - if: '!cancelled()'
+        run: "set -o pipefail; echo \"### cargo clippy --locked -p bae-host --all-targets -- -D warnings\" >> ../out.txt; { cargo clippy --locked -p bae-host --all-targets -- -D warnings; } 2>&1 | tee -a ../out.txt"
+      - if: always()
+        run: |
+          git switch -q --orphan result && git clean -fdxq -e target 2>/dev/null; mv ../out.txt . || echo nothing > out.txt; [ -d ../pics ] && cp -r ../pics .
+          git add out.txt pics 2>/dev/null || git add out.txt; git -c user.name=ci -c user.email=ci@example.invalid commit -qm 'result ${{ job.status }}'
+          git push -qf origin HEAD:refs/heads/tmp/import-ae-prefs-out
