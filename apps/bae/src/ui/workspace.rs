@@ -159,7 +159,7 @@ pub fn edit_notice(stage: &bae_model::Stage, notes: &[bae_model::EditNote]) -> S
                     attr,
                     proposal,
                 } => Some((path, attr, proposal)),
-                EditNote::Hidden { .. } => None,
+                EditNote::Hidden { .. } | EditNote::Adjusted { .. } => None,
             })
             .collect();
         let (path, attr, proposal) = picked.first()?;
@@ -219,7 +219,8 @@ pub fn edit_notice_action(
 ) -> Option<NoticeAction> {
     use bae_model::EditNote;
     // The notice names a take-over or a kept value first; then this is not it.
-    if !writable || notes.iter().any(|n| !matches!(n, EditNote::Hidden { .. })) {
+    let other = |n: &EditNote| !matches!(n, EditNote::Hidden { .. } | EditNote::Adjusted { .. });
+    if !writable || notes.iter().any(other) {
         return None;
     }
     let moves: Vec<serde_json::Value> = notes

@@ -1185,6 +1185,48 @@ fn held_layers_and_missing_members_read_as_before() {
     assert_eq!(out.to_string(), format!("[{}]", expected.trim()));
 }
 
+/// What is beyond AE's limits is an error in a script, in AE's words; the speed of a
+/// position below nothing is nothing (AE 26.2.1 says none of that).
+#[test]
+fn numbers_beyond_what_ae_takes() {
+    let mut fx = Fx::new();
+    let out = fx.ok(
+        r#"
+        var comp = app.project.items.addComp("Comp", 1000, 1000, 1, 4, 30);
+        var layer = comp.layers.addSolid([1, 0, 0], "s", 100, 100, 1);
+        function no(set) { try { set(); return "taken"; } catch (e) { return e.message.replace("After Effects error: Unable to set ", ""); } }
+        var place = layer.property("Position"), back = [new KeyframeEase(-300, 50)];
+        place.setValueAtTime(0, [100, 500]); place.setValueAtTime(2, [900, 500]);
+        place.setTemporalEaseAtKey(1, back, back);
+        [no(function () { comp.shutterAngle = 900; }), no(function () { comp.shutterPhase = -400; }),
+         no(function () { comp.motionBlurSamplesPerFrame = 100; }), no(function () { comp.motionBlurSamplesPerFrame = 3.5; }),
+         no(function () { comp.motionBlurAdaptiveSampleLimit = 1; }), no(function () { layer.stretch = 99999; }),
+         comp.shutterAngle, layer.stretch, place.keyOutTemporalEase(1)[0].speed];
+        "#,
+    );
+    let quoted = |name: &str, why: &str| json!(format!("\u{201c}{name}\u{201d}. {why}"));
+    assert_eq!(
+        out,
+        json!([
+            quoted("shutterAngle", "Value 900 out of range 0 to 720."),
+            quoted("shutterPhase", "Value -400 out of range -360 to 360."),
+            quoted(
+                "motionBlurSamplesPerFrame",
+                "Value 100 out of range 2 to 64."
+            ),
+            quoted("motionBlurSamplesPerFrame", "3.5 is not an integer."),
+            quoted(
+                "motionBlurAdaptiveSampleLimit",
+                "Value 1 out of range 16 to 256."
+            ),
+            quoted("stretch", "Value 99999 out of range -9900 to 9900."),
+            180.0,
+            100.0,
+            0.0
+        ])
+    );
+}
+
 /// Generic attribute commands cannot write an Asset's file reference: a
 /// script could otherwise point footage at any file outside the folder the
 /// user granted it.

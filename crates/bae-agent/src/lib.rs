@@ -28,6 +28,7 @@ pub mod describe;
 mod footage;
 pub mod http;
 mod identity;
+mod limits;
 pub mod proposal;
 pub mod protocol;
 pub mod render;
@@ -44,6 +45,7 @@ pub use audit::{AuditEntry, AuditLog, AuditOutcome};
 pub use bae_sync::History as NamedVersions;
 pub use footage::ReadFootage;
 pub use identity::{AgentIdentity, InvalidAgentName, Permission};
+pub use limits::EffectLookup;
 pub use render::{FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, RgbaImage};
 pub use server::{
     BaeMcpServer, Content, GUIDE_INSTRUCTIONS_EN, GUIDE_INSTRUCTIONS_ZH, InstructionsLang,

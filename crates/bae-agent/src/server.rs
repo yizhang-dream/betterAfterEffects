@@ -108,6 +108,7 @@ const HOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 pub struct BaeMcpServer {
     host: Arc<dyn Host>,
     session: Arc<Mutex<Option<AgentSession>>>,
+    effects: Option<crate::EffectLookup>,
     options: Arc<McpOptions>,
     audit: Arc<AuditLog>,
     renderer: Arc<dyn FrameRenderer>,
@@ -351,6 +352,19 @@ fn revert_target(
     None
 }
 
+/// What was written in the place of numbers that cannot be, in words.
+fn adjusted(notes: &[bae_model::EditNote]) -> Vec<String> {
+    /// A script may give a thousand of them.
+    const MOST: usize = 20;
+    let mut said: Vec<String> = notes.iter().filter_map(|n| n.adjusted()).collect();
+    if said.len() > MOST {
+        let more = said.len() - MOST;
+        said.truncate(MOST);
+        said.push(format!("… and {more} more"));
+    }
+    said
+}
+
 fn changed_paths(event: &StageEvent) -> Vec<&PrimPath> {
     let mut paths: Vec<&PrimPath> = Vec::new();
     for c in &event.changes {
@@ -377,6 +391,7 @@ impl BaeMcpServer {
         BaeMcpServer {
             host,
             session: Arc::new(Mutex::new(None)),
+            effects: None,
             options: Arc::new(options),
             audit: Arc::new(AuditLog::new()),
             renderer: Arc::new(PlaceholderRenderer),
@@ -402,6 +417,13 @@ impl BaeMcpServer {
     /// Scripts can open and save projects: `scripts` does it.
     pub fn with_script_host(mut self, scripts: Arc<dyn ScriptHost>) -> Self {
         self.scripts = Some(scripts);
+        self
+    }
+
+    /// The effects there are: what is set of their parameters is within the limits
+    /// these say.
+    pub fn with_effects(mut self, effects: crate::EffectLookup) -> Self {
+        self.effects = Some(effects);
         self
     }
 
@@ -448,7 +470,8 @@ impl BaeMcpServer {
         );
         *slot = Some(
             AgentSession::new(identity.clone(), self.options.permission)
-                .with_as_user(self.options.as_user),
+                .with_as_user(self.options.as_user)
+                .with_effects(self.effects.clone()),
         );
         Ok(identity)
     }
@@ -1110,6 +1133,10 @@ impl BaeMcpServer {
         } else {
             reply["outputs"] = json!(outcome.outputs);
         }
+        let adjusted = adjusted(&outcome.event.notes);
+        if !adjusted.is_empty() {
+            reply["adjusted"] = json!(adjusted);
+        }
         if let Some(saved) = self.autosave(ws) {
             reply["saved"] = saved;
         }
@@ -1182,6 +1209,7 @@ impl BaeMcpServer {
                 }
             }
             so_far.changes.extend(next.event.changes);
+            so_far.notes.extend(next.event.notes);
             if let Some(next) = next.outputs.into_iter().next() {
                 join_reports(report, next);
             }

@@ -116,7 +116,7 @@ impl MarkerFields {
         path: &PrimPath,
     ) -> Result<(), CommandError> {
         if let Some(d) = self.duration {
-            set(tx, path, "duration", Value::Time(d.max(Time::ZERO)))?;
+            set(tx, path, "duration", Value::Time(d))?;
         }
         for (attr, v) in [
             ("comment", &self.comment),
@@ -130,7 +130,7 @@ impl MarkerFields {
             }
         }
         if let Some(l) = self.label {
-            set(tx, path, "label", Value::Int(l.clamp(0, 16)))?;
+            set(tx, path, "label", Value::Int(l))?;
         }
         if let Some(p) = self.protected_region {
             set(tx, path, "protected_region", Value::Bool(p))?;

@@ -333,6 +333,8 @@ impl Command for CreateLayer {
             &query::unique_child_name(tx.stage(), &folder, &name),
         )?;
         let index = p.index.unwrap_or(0);
+        let count = query::comp_layers(tx.stage(), &p.comp).len();
+        tx.within(&p.comp, "index", index as f64, [0.0, count as f64]);
         let siblings = tx
             .stage()
             .sublayer(tx.target())
@@ -1536,6 +1538,10 @@ impl Command for SequenceLayers {
         ensure_unlocked(tx.stage(), &p.layers)?;
         same_comp(tx.stage(), &p.layers)?;
         let overlap = p.overlap.max(Time::ZERO);
+        if let Some(first) = p.layers.first() {
+            let given = p.overlap.as_seconds();
+            tx.within(first, "overlap (seconds)", given, [0.0, f64::INFINITY]);
+        }
         let stack = p
             .layers
             .first()
@@ -1659,6 +1665,16 @@ impl Command for SlipLayers {
         }
         for l in &p.layers {
             let d = slip_limit(tx.stage(), l, p.delta);
+            if d != p.delta {
+                // (It reaches an end of its source.)
+                let d = d.as_seconds();
+                tx.within(
+                    l,
+                    "delta (seconds)",
+                    p.delta.as_seconds(),
+                    [d.min(0.0), d.max(0.0)],
+                );
+            }
             if d == Time::ZERO {
                 continue;
             }
