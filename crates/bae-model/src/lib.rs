@@ -71,7 +71,7 @@ pub use project::{
     WriteJob, export_flattened_json, export_prim_json, export_sublayer_json, extract_baez,
 };
 pub use stage::{
-    AE_ID, DEFAULT_UNDO_LIMIT, Stage, SubscriptionId, Transaction, UndoGroup,
+    AE_ID, DEFAULT_UNDO_LIMIT, MergeUndo, Stage, SubscriptionId, Transaction, UndoGroup,
     editable_on_locked_layer,
 };
 pub use sublayer::{Sublayer, SublayerMirror, copy_in_steps, export_in_steps};

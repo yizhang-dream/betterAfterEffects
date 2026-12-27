@@ -2,7 +2,7 @@
 //! leaves what somebody else (a person or an agent) made of it since, here in
 //! one app and between two computers (`docs/spec/data-model.md`, section 5).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use bae_model::{
     AuthorId, CommandRegistry, Keyframe, PrimPath, Stage, StageEvent, SublayerId, Time, Value,
@@ -503,6 +503,13 @@ struct Crowd {
     /// When each undid what they can redo: what the others did before that is
     /// covered again by redo, as it was.
     undone: [Vec<usize>; 4],
+    /// What each wrote, step by step, and what they undid of that, the next to
+    /// be redone last.
+    wrote: [Vec<String>; 4],
+    gone: [Vec<String>; 4],
+    /// All that is undone. It may be there still, in what somebody else made of
+    /// it, but is nobody's to lose.
+    dead: HashSet<String>,
     next: usize,
     /// Who put each prim where, the last one last.
     places: HashMap<i64, Vec<(usize, Option<i64>, usize)>>,
@@ -536,6 +543,9 @@ impl Crowd {
             writers: HashMap::new(),
             now: 0,
             undone: Default::default(),
+            wrote: Default::default(),
+            gone: Default::default(),
+            dead: HashSet::new(),
             next: 0,
             places: HashMap::new(),
         }
@@ -687,6 +697,8 @@ impl Crowd {
         if std::env::var("APART_SEED").is_ok() {
             println!("{who} {} does {commands:?}", CROWD[who]);
         }
+        self.wrote[who].push(text.clone());
+        self.gone[who].clear();
         self.writers.insert(text, (who, self.now));
         self.undone[who].clear();
         let stage = &mut self.stages[Self::at(who)];
@@ -714,6 +726,18 @@ impl Crowd {
             true => stage.undo(&author),
             false => stage.redo(&author),
         };
+        if done.is_some() {
+            let (from, to) = match undo {
+                true => (&mut self.wrote[who], &mut self.gone[who]),
+                false => (&mut self.gone[who], &mut self.wrote[who]),
+            };
+            let step = from.pop().expect("a step");
+            match undo {
+                true => self.dead.insert(step.clone()),
+                false => self.dead.remove(&step),
+            };
+            to.push(step);
+        }
         if std::env::var("APART_SEED").is_ok() {
             let what = if undo { "undoes" } else { "redoes" };
             println!("step {}: {who} {} {what} -> {done:?}", self.now, CROWD[who]);
@@ -740,6 +764,9 @@ impl Crowd {
             let is = after.get(n);
             for (part, value) in &was.parts {
                 let (whose, when) = self.writers[value];
+                if self.dead.contains(value) {
+                    continue;
+                }
                 if whose != who
                     && when >= since
                     && is.and_then(|s| s.parts.get(part)) != Some(value)

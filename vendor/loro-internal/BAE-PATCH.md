@@ -37,7 +37,7 @@
 
 10. 从头到尾读一遍存着的 map（`src/stored.rs`，以及 `src/loro.rs` 的 `LoroDoc::stored_containers`、`src/state/value_decode.rs` 的 `visit_map`、`src/utils/kv_wrapper.rs` 的 `scan_in_steps`、`size`、两层 store 里的 `all_stored`，只加了函数）。`stored_containers` 给出 kv 存储这一刻的一份（共用字节，不复制内容），前提是所有容器都已经编码在里面：刚从快照读入的文档就是这样；有还没编码的改动、有未提交的操作、或者是裁过历史的文档，返回 `None`。`stored::read_map` 直接在字节上读一个 map：它在谁里面（名字里的各级键）、每个键的文字、哪些子 map 还在。里面有列表、别的容器，或者字节读不懂，就报错，由调用的人改用原来的办法。不改文档，也不在文档里留下解码后的东西。
 
-11. 一处现在的内容是哪一次写的（`src/handler.rs` 的 `MapHandler::get_last_write`、`last_writes`，`src/handler/tree.rs` 的 `TreeHandler::get_last_move_idlp`，`src/loro.rs` 的 `LoroDoc::get_change_of`，以及它们在 `map_state.rs`、`tree_state.rs` 里对应的读取，都只读），和把删掉的节点放回来。只加了函数。Loro 本来就给每次写入记着“哪个客户端、第几号”（`IdLp`），删除也记；原来只给得出客户端（`get_last_editor`）。`TreeHandler::bring_back` 把删掉的节点连同里面现有的东西放回某个父节点下（Loro 自己的 `mov_to` 不接受已删除的节点）；写出去的就是一次普通的移动，别的版本照样认。`insert_without_skipping` 改成公开的：Loro 对“写一样的值”什么都不做，这里要能把它也算一次写入。
+11. 一处现在的内容是哪一次写的（`src/handler.rs` 的 `MapHandler::get_last_write`、`last_writes`、`set_marked`，`src/handler/tree.rs` 的 `TreeHandler::get_last_move_idlp`，`src/loro.rs` 的 `LoroDoc::get_change_of`，以及它们在 `map_state.rs`、`tree_state.rs` 里对应的读取，都只读），和把删掉的节点放回来。只加了函数。Loro 本来就给每次写入记着“哪个客户端、第几号”（`IdLp`），删除也记；原来只给得出客户端（`get_last_editor`）。`TreeHandler::bring_back` 把删掉的节点连同里面现有的东西放回某个父节点下（Loro 自己的 `mov_to` 不接受已删除的节点）；写出去的就是一次普通的移动，别的版本照样认。`MapHandler::set_marked` 写一个键并告诉这一处原来、现在各是哪次写的，不用写前写后各查一遍；要求时写一样的值也算一次写入（Loro 平时什么都不做）。
 
 ## 为什么
 

@@ -4526,8 +4526,7 @@ impl MapHandler {
     }
 
     /// This method will insert the value even if the same value is already in the given entry.
-    /// (BAE patch: public, see BAE-PATCH.md (11).)
-    pub fn insert_without_skipping(&self, key: &str, value: impl Into<LoroValue>) -> LoroResult<()> {
+    fn insert_without_skipping(&self, key: &str, value: impl Into<LoroValue>) -> LoroResult<()> {
         match &self.inner {
             MaybeDetached::Detached(m) => {
                 let mut m = m.lock();
@@ -5080,6 +5079,44 @@ impl MapHandler {
                 a.with_doc_state(|state| state.with_state(a.container_idx, of))
             }
         }
+    }
+
+    /// BAE patch: sets the entry (`None`: removes it), unless it is so already (`again`: also
+    /// then), and tells which write it was from before and which it is from now. See
+    /// BAE-PATCH.md (11).
+    pub fn set_marked(
+        &self,
+        key: &str,
+        value: Option<LoroValue>,
+        again: bool,
+    ) -> LoroResult<Option<(Option<IdLp>, IdLp)>> {
+        let MaybeDetached::Attached(a) = &self.inner else {
+            return Err(LoroError::MisuseDetachedContainer {
+                method: "set_marked",
+            });
+        };
+        if let Some(value) = &value {
+            ensure_no_regular_container_value(value)?;
+        }
+        a.with_txn(|txn| {
+            let there = |state: &State| state.as_map_state().unwrap().get_entry(key, &value);
+            let (was, same) = a.with_doc_state(|state| state.with_state(a.container_idx, there));
+            if same && !again {
+                return Ok(None);
+            }
+            let is = txn.next_idlp();
+            let key: InternalString = key.into();
+            txn.apply_local_op(
+                a.container_idx,
+                crate::op::RawOpContent::Map(crate::container::map::MapSet {
+                    key: key.clone(),
+                    value: value.clone(),
+                }),
+                EventHint::Map { key, value },
+                &a.doc,
+            )?;
+            Ok(Some((was, is)))
+        })
     }
 
     /// BAE patch: [`Self::get_last_write`] of every entry that ever was.

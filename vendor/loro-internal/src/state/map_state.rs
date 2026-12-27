@@ -483,6 +483,14 @@ impl MapState {
         self.map.get(&key.into()).map(|v| IdLp::new(v.peer, v.lamp))
     }
 
+    // BAE patch: the write the entry is from, and whether it is `value`. See BAE-PATCH.md (11).
+    pub(crate) fn get_entry(&self, key: &str, value: &Option<LoroValue>) -> (Option<IdLp>, bool) {
+        match self.map.get(&key.into()) {
+            Some(v) => (Some(IdLp::new(v.peer, v.lamp)), v.value == *value),
+            None => (None, value.is_none()),
+        }
+    }
+
     // BAE patch: see BAE-PATCH.md (11).
     pub(crate) fn last_writes(&self) -> Vec<(InternalString, IdLp)> {
         let all = self.map.iter();
