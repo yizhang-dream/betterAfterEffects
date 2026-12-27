@@ -264,8 +264,11 @@ impl<'l> Reader<'l> {
     /// by itself is nobody's.
     pub fn theirs(&mut self, write: Option<Write>, me: &AuthorId) -> Option<Option<AuthorId>> {
         let write = self.whose(write)?;
+        // (By one of the same name elsewhere, it is another's.)
+        let here = write.peer == self.layer.doc.peer_id();
         let by = &self.commit(write)?.by;
-        let ours = by.as_ref().is_some_and(|by| by == me || is_books(by));
+        let ours = |by: &AuthorId| here && by == me || is_books(by);
+        let ours = by.as_ref().is_some_and(ours);
         (!ours).then(|| by.clone())
     }
 }
