@@ -657,7 +657,10 @@ impl Panel for LayerPanel {
                 && crate::viewer::layer_masks::LayerMasks::takes(tool)
                 && !(tool == crate::tools::Tool::Selection
                     && crate::tracker::overlay::Overlay::shows(cx, &layer))
-                && let Some((plain, _)) = isolated(&comp, &layer, 0, false)
+                && let Some((plain, _)) = match show_masks {
+                    true => Some((one.clone(), min)),
+                    false => isolated(&comp, &layer, 0, false),
+                }
             {
                 let mut masked = with_masks(&plain, evaluated);
                 self.masks.show_edit(&mut masked);
