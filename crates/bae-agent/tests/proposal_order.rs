@@ -86,6 +86,12 @@ fn whole_subtree_attribute_and_takeover_keep_every_kind_in_place() {
         ] {
             run(&reg, &mut s, cmd, params.clone());
             assert_eq!(items(&s), before, "{ty} {params}");
+            let left = |s: &Stage, when: &str| {
+                let root = s.sublayer(&SublayerId::root()).unwrap();
+                let n = before.iter().filter(|p| root.has_spec(p)).count();
+                eprintln!("DBG {ty} {params} {when}: {n} in root, first {:?}", root.spec(&before[0]));
+            };
+            left(&s, "done");
             if params.get("path").is_some() {
                 assert!(
                     !s.sublayer(&SublayerId::root())
@@ -93,11 +99,16 @@ fn whole_subtree_attribute_and_takeover_keep_every_kind_in_place() {
                         .has_spec(&before[0])
                 );
             }
-            s.undo(&user()).unwrap();
+            let e = s.undo(&user()).unwrap();
+            left(&s, "undo");
+            eprintln!("DBG {:?}", e.notes);
             assert_eq!(items(&s), before, "undo {ty}");
             s.redo(&user()).unwrap();
+            left(&s, "redo");
             assert_eq!(items(&s), before, "redo {ty}");
-            s.undo(&user()).unwrap();
+            let e = s.undo(&user()).unwrap();
+            left(&s, "undo again");
+            eprintln!("DBG {:?}", e.notes);
         }
     }
 }
