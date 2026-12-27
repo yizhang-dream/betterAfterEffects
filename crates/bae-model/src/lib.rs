@@ -52,7 +52,7 @@ pub use child_order::Place;
 pub use cold_sort::{ColdCollect, ColdSort};
 pub use command::{
     BY_ITSELF, Command, CommandError, CommandInfo, CommandOutput, CommandRegistry, DynCommand,
-    PREVIEW, ParamsSchema, UNDO_GROUP, take_by_itself, take_preview, take_undo_group,
+    PREVIEW, ParamsSchema, UNDO_GROUP, schema_in, take_by_itself, take_preview, take_undo_group,
 };
 pub use compose::{Opinion, PrimView};
 pub use effect::{

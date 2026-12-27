@@ -18,6 +18,8 @@ use crate::ids::AuthorId;
 use crate::stage::{Stage, Transaction};
 
 mod schemas;
+#[doc(hidden)]
+pub use schemas::schema_in;
 
 /// A statically typed command.
 ///

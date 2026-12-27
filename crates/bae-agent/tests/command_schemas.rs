@@ -30,44 +30,62 @@ fn commands() -> CommandRegistry {
     bae_agent::agent_registry(all)
 }
 
+/// What the file has to say of these.
+fn written(schemas: &BTreeMap<String, Value>) -> String {
+    let mut lines: BTreeMap<String, Value> = BTreeMap::new();
+    for (id, schema) in schemas {
+        let mut schema = schema.clone();
+        if let Some(Value::Object(types)) = schema.get("$defs") {
+            // Two types with one name: the second stays where it is.
+            let known =
+                |name: &String, ty| lines.get(&format!("$defs/{name}")).is_none_or(|t| t == ty);
+            if types.iter().all(|(name, ty)| known(name, ty)) {
+                let names = types.keys().cloned().collect::<Vec<_>>();
+                let types = types
+                    .iter()
+                    .map(|(n, ty)| (format!("$defs/{n}"), ty.clone()));
+                lines.extend(types.collect::<Vec<_>>());
+                schema["$defs"] = names.into();
+            }
+        }
+        lines.insert(id.clone(), schema);
+    }
+    lines.iter().map(|(id, s)| format!("{id}\t{s}\n")).collect()
+}
+
 #[test]
 fn the_text_says_what_the_types_say() {
     // A release build has only the text.
     if !cfg!(debug_assertions) {
         return;
     }
-    let mut want: BTreeMap<String, String> = BTreeMap::new();
+    let mut schemas: BTreeMap<String, Value> = BTreeMap::new();
     for tool in bae_agent::tools::builtin_tools() {
         let schema = Value::Object((*tool.input_schema).clone());
-        want.insert(tool.id, schema.to_string());
+        schemas.insert(tool.id, schema);
     }
     for info in commands().infos() {
-        let twice = want.insert(info.id.clone(), info.params_schema.to_string());
+        let twice = schemas.insert(info.id.clone(), (*info.params_schema).clone());
         assert_eq!(twice, None, "{} is a command and a tool", info.id);
     }
-    // What a release build reads is what it says, letter for letter.
-    for (id, schema) in &want {
-        let read: Value = serde_json::from_str(schema).unwrap();
-        assert_eq!(&read.to_string(), schema, "{id}");
+    let want = written(&schemas);
+    if std::env::var_os("BAE_WRITE_SCHEMAS").is_some() {
+        std::fs::write(FILE, &want).unwrap();
     }
 
-    if std::env::var_os("BAE_WRITE_SCHEMAS").is_some() {
-        let text: String = want.iter().map(|(id, s)| format!("{id}\t{s}\n")).collect();
-        std::fs::write(FILE, text).unwrap();
-        return;
-    }
-    let text = std::fs::read_to_string(FILE).unwrap();
-    let have: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.split_once('\t')).collect();
-    let changed: Vec<&str> = want
+    let have = std::fs::read_to_string(FILE).unwrap().replace("\r\n", "\n");
+    // A release build tells an agent the same, to the letter.
+    let other: Vec<&String> = schemas
         .iter()
-        .filter(|(id, schema)| have.get(id.as_str()) != Some(&schema.as_str()))
-        .map(|(id, _)| id.as_str())
-        .chain(have.keys().copied().filter(|&id| !want.contains_key(id)))
+        .filter(|(id, schema)| {
+            let read = bae_model::schema_in(&have, id).map(|s| s.to_string());
+            read != Some(schema.to_string())
+        })
+        .map(|(id, _)| id)
         .collect();
-    let sorted = text.lines().map(|l| l.split('\t').next()).is_sorted();
     assert!(
-        changed.is_empty() && sorted && have.len() == text.lines().count(),
-        "crates/bae-model/command-schemas.txt does not say what these commands take: \
-         {changed:?}.\nRun this and commit the file:\n\n    cargo xtask schemas\n"
+        other.is_empty() && have == want,
+        "crates/bae-model/command-schemas.txt is not what the commands take: {other:?}.\n\
+         Run this and commit the file:\n\n    cargo xtask schemas\n"
     );
 }
