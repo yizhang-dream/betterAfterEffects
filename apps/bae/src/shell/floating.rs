@@ -394,6 +394,18 @@ impl Floats {
         }
     }
 
+    /// The white of each follows the display it is on; when to look again.
+    pub fn look_at_displays(&mut self, now: std::time::Instant) -> Option<std::time::Instant> {
+        let mut next = None;
+        for f in self.windows.values_mut() {
+            if f.surface.look_at_display(now) {
+                f.window.request_redraw();
+            }
+            next = f.surface.look_again_at().into_iter().chain(next).min();
+        }
+        next
+    }
+
     pub fn window(&self, id: ViewportId) -> Option<&Arc<Window>> {
         self.windows.get(&id).map(|f| &f.window)
     }

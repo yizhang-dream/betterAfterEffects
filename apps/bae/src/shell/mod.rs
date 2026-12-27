@@ -2226,6 +2226,25 @@ impl Shell {
         shared.set_solo(solo);
     }
 
+    /// The white of the windows follows their displays: "SDR content brightness" in Windows'
+    /// settings, HDR switched on or off, a window on another display. When to look again.
+    fn look_at_displays(&mut self, now: Instant) -> Option<Instant> {
+        if !cfg!(windows) {
+            return None;
+        }
+        let view = self.view.as_mut()?;
+        // (Nobody sees a minimized one.)
+        if view.window.is_minimized() == Some(true) {
+            return None;
+        }
+        if view.surface.look_at_display(now) {
+            tracing::info!("white of the display is now {}", view.surface.white());
+            view.window.request_redraw();
+        }
+        let floats = self.floats.borrow_mut().look_at_displays(now);
+        view.surface.look_again_at().into_iter().chain(floats).min()
+    }
+
     /// Preferences changed (OK in the dialog): apply what the shell owns.
     fn sync_prefs(&mut self) {
         let generation = self.prefs.generation();
@@ -3006,6 +3025,11 @@ impl Shell {
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 window.request_redraw();
             }
+            WindowEvent::Moved(_) => {
+                if let Some(f) = floats.get_mut(viewport) {
+                    f.surface.moved();
+                }
+            }
             _ => {
                 if response.repaint {
                     window.request_redraw();
@@ -3700,6 +3724,7 @@ impl Shell {
             match f.surface.acquire() {
                 Ok(Some(frame)) => {
                     let (width, height) = f.surface.size();
+                    view.renderer.set_white(f.surface.white());
                     view.renderer.render(
                         &view.gpu,
                         &view.egui_ctx,
@@ -4020,6 +4045,7 @@ impl Shell {
         let waited = before.elapsed();
         match frame {
             Ok(Some(frame)) => {
+                view.renderer.set_white(view.surface.white());
                 view.renderer.render(
                     &view.gpu,
                     &view.egui_ctx,
@@ -4899,6 +4925,7 @@ impl ApplicationHandler<UserEvent> for Shell {
             WindowEvent::ScaleFactorChanged { .. } | WindowEvent::Occluded(false) => {
                 view.window.request_redraw();
             }
+            WindowEvent::Moved(_) => view.surface.moved(),
             WindowEvent::Focused(true) => {
                 self.workspace.window_focused();
                 view.window.request_redraw();
@@ -5177,7 +5204,7 @@ impl ApplicationHandler<UserEvent> for Shell {
         // Sleep until the earliest pending deadline (egui repaint, end of live
         // resize); with none pending, sleep until the next event.
         let now = Instant::now();
-        let mut deadline: Option<Instant> = None;
+        let mut deadline: Option<Instant> = self.look_at_displays(now);
         if let Some(last) = self.last_resize {
             let settle = last + LIVE_RESIZE_SETTLE;
             if now >= settle {
