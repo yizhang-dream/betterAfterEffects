@@ -4467,6 +4467,19 @@ fn feed_event(
     if let WindowEvent::ModifiersChanged(m) = event {
         held.change(m.state());
     }
+    // Windows says nothing of a pointer that stays where it is while a dialog that has closed
+    // (answered with a key) held up the window: the window forgot it, and its next click.
+    if let WindowEvent::MouseInput { device_id, .. } = event
+        && !state.is_pointer_in_window()
+        && let Some(at) = pointer_over(window)
+    {
+        let at = at * window.scale_factor() as f32;
+        let moved = WindowEvent::CursorMoved {
+            device_id: *device_id,
+            position: winit::dpi::PhysicalPosition::new(at.x.into(), at.y.into()),
+        };
+        let _ = state.on_window_event(window, &moved);
+    }
     let before = state.egui_input().events.len();
     // egui reads the clipboard itself when a paste shortcut is pressed.
     #[cfg(not(windows))]
