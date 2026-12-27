@@ -845,7 +845,7 @@ fn audio_streams(reader: &IMFSourceReader, path: &Path) -> windows::core::Result
             };
             let sample_rate = ty.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND).unwrap_or(0);
             let frame_count = if streams.is_empty() {
-                crate::mp4::audio_trim(path, sample_rate).and_then(|trim| trim.valid)
+                crate::mp4::audio_trim(path, sample_rate).and_then(|trim| trim.frames(None))
             } else {
                 None
             };

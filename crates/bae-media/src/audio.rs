@@ -174,7 +174,7 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
             if i == 0
                 && let Some(trim) = mp4_trim(path, info.sample_rate)
             {
-                info.frame_count = trimmed_count(&info, trim);
+                info.frame_count = trim.frames(info.frame_count);
             }
             info
         })
@@ -187,11 +187,6 @@ fn mp4_trim(path: &std::path::Path, sample_rate: u32) -> Option<crate::mp4::Audi
     matches!(ext.as_str(), "mp4" | "m4a" | "m4v" | "mov" | "3gp" | "qt")
         .then(|| crate::mp4::audio_trim(path, sample_rate))
         .flatten()
-}
-
-fn trimmed_count(info: &AudioInfo, trim: crate::mp4::AudioTrim) -> Option<u64> {
-    trim.valid
-        .or_else(|| info.frame_count.map(|n| n.saturating_sub(trim.priming)))
 }
 
 fn open_format(
@@ -355,8 +350,10 @@ struct NativeAudio {
     start: u64,
     /// No packets left.
     at_end: bool,
-    /// Encoder delay to drop (decoded frame `priming` is frame 0).
+    /// Encoder delay to drop (decoded frame `priming` is frame `delay`).
     priming: u64,
+    /// Silence before the sound, which begins later than the picture.
+    delay: u64,
 }
 
 impl std::fmt::Debug for NativeAudio {
@@ -401,13 +398,8 @@ impl NativeAudio {
             .map_err(|e| MediaError::decode(path, e))?;
         let (track_id, time_base) = (track.id, track.time_base);
         let mut info = info;
-        let priming = match mp4_trim(path, info.sample_rate) {
-            Some(trim) => {
-                info.frame_count = trimmed_count(&info, trim);
-                trim.priming
-            }
-            None => 0,
-        };
+        let trim = mp4_trim(path, info.sample_rate).unwrap_or_default();
+        info.frame_count = trim.frames(info.frame_count);
         Ok(NativeAudio {
             path: path.to_owned(),
             info,
@@ -418,7 +410,8 @@ impl NativeAudio {
             window: Vec::new(),
             start: 0,
             at_end: false,
-            priming,
+            priming: trim.priming,
+            delay: trim.delay,
         })
     }
 
@@ -437,15 +430,17 @@ impl NativeAudio {
 
         // A compressed packet needs those before it: what is decoded first is
         // not right yet, and nobody hears it.
+        let wanted = frame;
         let frame = match self.info.codec.starts_with("pcm") {
             true => frame,
             false => frame.saturating_sub(PREROLL),
         };
-        let ts = ts_from_frames(
-            (frame + self.priming) as i64,
-            self.time_base,
-            self.info.sample_rate,
-        );
+        // In the silence before it the sound is read from its beginning.
+        let decoded = match wanted < self.delay {
+            true => 0,
+            false => frame.saturating_sub(self.delay) + self.priming,
+        };
+        let ts = ts_from_frames(decoded as i64, self.time_base, self.info.sample_rate);
         let seeked = self
             .format
             .seek(
@@ -458,18 +453,34 @@ impl NativeAudio {
             .map_err(|e| MediaError::decode(&self.path, e))?;
         self.decoder.reset();
         self.window.clear();
-        self.start = (frames_from_ts(
-            seeked.actual_ts.get(),
-            self.time_base,
-            self.info.sample_rate,
-        ) - self.priming as i64)
-            .max(0) as u64;
+        let sought = seeked.actual_ts.get();
+        self.start = match wanted < self.delay {
+            true => wanted,
+            false => self
+                .placed(frames_from_ts(
+                    sought,
+                    self.time_base,
+                    self.info.sample_rate,
+                ))
+                .max(self.delay as i64) as u64,
+        };
         self.at_end = false;
         Ok(())
     }
 
+    /// The frame of the source that the decoded frame `frame` is.
+    fn placed(&self, frame: i64) -> i64 {
+        frame - self.priming as i64 + self.delay as i64
+    }
+
     /// Decodes the next packet of the stream into the window.
     fn decode_next(&mut self) -> Result<(), MediaError> {
+        let silence = self.delay.saturating_sub(self.window_end());
+        if silence > 0 {
+            let samples = silence.min(PREROLL) as usize * self.channels();
+            self.window.resize(self.window.len() + samples, 0.0);
+            return Ok(());
+        }
         loop {
             let packet = match self.format.next_packet() {
                 Ok(Some(packet)) => packet,
@@ -482,8 +493,8 @@ impl NativeAudio {
             if packet.track_id != self.track_id {
                 continue;
             }
-            let pts = frames_from_ts(packet.pts.get(), self.time_base, self.info.sample_rate)
-                - self.priming as i64;
+            let pts = packet.pts.get();
+            let pts = self.placed(frames_from_ts(pts, self.time_base, self.info.sample_rate));
             let decoded = match self.decoder.decode(&packet) {
                 Ok(decoded) => decoded,
                 // A corrupt packet: skip it, like players do.
@@ -492,18 +503,21 @@ impl NativeAudio {
             };
             let mut samples = vec![0.0_f32; decoded.samples_interleaved()];
             decoded.copy_to_slice_interleaved(&mut samples);
-            if self.window.is_empty() {
-                // The packet's time stamp positions the window (after a seek
-                // the first packet may start before the requested frame).
-                // Frames before 0 are encoder delay.
-                if pts < 0 {
-                    let skip = ((-pts) as usize * self.channels()).min(samples.len());
+            // Frames before the first are encoder delay.
+            let first = self.delay as i64;
+            if self.window.is_empty() || self.window_end() == self.delay {
+                if pts < first {
+                    let skip = ((first - pts) as usize * self.channels()).min(samples.len());
                     samples.drain(..skip);
                     if samples.is_empty() {
                         continue;
                     }
                 }
-                self.start = pts.max(0) as u64;
+                // The packet's time stamp positions the window (after a seek
+                // the first packet may start before the requested frame).
+                if self.window.is_empty() {
+                    self.start = pts.max(first) as u64;
+                }
             }
             self.window.extend_from_slice(&samples);
             return Ok(());

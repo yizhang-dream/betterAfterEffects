@@ -591,6 +591,17 @@ impl AvSource {
             .ok_or_else(|| MediaError::decode(path, "video track without a frame rate"))?;
         let start_flicks = cmtime_to_flicks(time_range.start).unwrap_or(0);
         let duration_flicks = cmtime_to_flicks(time_range.duration).unwrap_or(0);
+        // The movie begins with its first picture, not with the wait for it (an empty edit),
+        // as in After Effects.
+        // SAFETY: AVAssetTrack and segment properties.
+        let first = unsafe {
+            let segments = track.segments();
+            let shown = segments.iter().find(|segment| !segment.isEmpty());
+            shown.and_then(|segment| cmtime_to_flicks(segment.timeMapping().target.start))
+        };
+        let first = first.unwrap_or(start_flicks);
+        let duration_flicks = duration_flicks - (first - start_flicks).clamp(0, duration_flicks);
+        let start_flicks = first;
         // Round to whole frames: the last sample's duration may be a hair short.
         let frame_count = rate
             .time_to_frame(Time::from_flicks(

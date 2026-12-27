@@ -24,6 +24,28 @@ pub(crate) struct AudioTrim {
     pub priming: u64,
     /// Valid frames after the priming, if known.
     pub valid: Option<u64>,
+    /// Frames of silence before them: the sound begins later than the picture.
+    pub delay: u64,
+}
+
+impl AudioTrim {
+    /// The sound begins `late` frames after the picture (before it: negative; what is heard
+    /// before the first picture is not in the movie, as in After Effects).
+    fn after_the_picture(mut self, late: i64) -> Self {
+        let early = late.min(0).unsigned_abs();
+        self.delay = late.max(0) as u64;
+        self.priming += early;
+        self.valid = self.valid.map(|n| n.saturating_sub(early));
+        self
+    }
+
+    /// How long the sound is, silence and all, of a track with `decoded` frames.
+    pub fn frames(&self, decoded: Option<u64>) -> Option<u64> {
+        let heard = self
+            .valid
+            .or_else(|| decoded.map(|n| n.saturating_sub(self.priming)));
+        heard.map(|n| n + self.delay)
+    }
 }
 
 /// Reads the trim of the first audio track of an MP4 / QuickTime file.
@@ -35,10 +57,42 @@ pub(crate) fn audio_trim(path: &Path, sample_rate: u32) -> Option<AudioTrim> {
         .filter(|(kind, _)| kind == b"trak")
         .map(|(_, body)| body)
         .find(|trak| is_sound(trak))?;
-    if let Some(trim) = elst_trim(track, movie_timescale, sample_rate) {
-        return Some(trim);
+    let trim = elst_trim(track, movie_timescale, sample_rate)
+        .or_else(|| itunsmpb(&moov))
+        .or_else(|| fragment_trim(&moov, track));
+    let late = i128::from(sound_after_picture(&moov, track)) * i128::from(sample_rate)
+        / i128::from(movie_timescale.max(1));
+    if trim.is_none() && late == 0 {
+        return None;
     }
-    itunsmpb(&moov)
+    Some(trim.unwrap_or_default().after_the_picture(late as i64))
+}
+
+/// How much later the sound begins than the picture, in movie time (before it: negative).
+/// A file of sound alone begins with it.
+fn sound_after_picture(moov: &[u8], sound: &[u8]) -> i64 {
+    let start = |trak| first_edit(trak).map_or(0, |(start, _, _)| start as i64);
+    video_track(moov).map_or(0, |picture| start(sound) - start(picture))
+}
+
+/// Whether picture and sound of a movie begin at different times.
+pub(crate) fn begins_apart(path: &Path) -> bool {
+    read_moov(path).is_some_and(|moov| {
+        let sound = children(&moov).find(|(kind, trak)| kind == b"trak" && is_sound(trak));
+        sound.is_some_and(|(_, sound)| sound_after_picture(&moov, sound) != 0)
+    })
+}
+
+/// AAC in fragments without an edit list: the encoder's first packet is no sound (After
+/// Effects 26.2.1 leaves out these 1024 frames).
+fn fragment_trim(moov: &[u8], sound: &[u8]) -> Option<AudioTrim> {
+    find(moov, b"mvex")?;
+    let described = find_path(sound, &[b"mdia", b"minf", b"stbl", b"stsd"])?;
+    let (kind, _) = children(described.get(8..)?).next()?;
+    (&kind == b"mp4a").then_some(AudioTrim {
+        priming: 1024,
+        ..AudioTrim::default()
+    })
 }
 
 pub(crate) fn read_moov(path: &Path) -> Option<Vec<u8>> {
@@ -50,6 +104,8 @@ pub(crate) fn read_moov(path: &Path) -> Option<Vec<u8>> {
 /// HEVC parameter set in the video track, exceeding the audio parser's
 /// hvcC limit. Mark non-audio tracks as free space in the reader, never on
 /// disk. Keeping their sizes leaves every chunk offset and seek unchanged.
+/// A movie in fragments names each track once more (`trex`), and is refused
+/// with more of these than tracks: those are hidden too.
 pub(crate) struct AudioTracks {
     file: std::fs::File,
     position: u64,
@@ -61,9 +117,19 @@ impl AudioTracks {
         let mut hidden = Vec::new();
         if let Some((_, _, moov)) = locate_moov(&mut file) {
             let base = file.stream_position()? - moov.len() as u64;
+            let mut tracks = Vec::new();
             for (at, kind, body) in child_offsets(&moov) {
                 if &kind == b"trak" && !is_sound(body) {
                     hidden.push(base + at as u64 + 4);
+                    tracks.extend(track_id(body));
+                }
+            }
+            for (_, _, extends) in child_offsets(&moov).filter(|(_, kind, _)| kind == b"mvex") {
+                let inside = extends.as_ptr() as usize - moov.as_ptr() as usize;
+                for (at, kind, body) in child_offsets(extends) {
+                    if &kind == b"trex" && be_u32(body, 4).is_some_and(|id| tracks.contains(&id)) {
+                        hidden.push(base + (inside + at) as u64 + 4);
+                    }
                 }
             }
         }
@@ -217,6 +283,12 @@ pub(crate) fn be_u64(bytes: &[u8], at: usize) -> Option<u64> {
 pub(crate) fn mvhd_timescale(body: &[u8]) -> Option<u32> {
     let version = *body.first()?;
     be_u32(body, if version == 1 { 20 } else { 12 })
+}
+
+/// The number of a track.
+fn track_id(trak: &[u8]) -> Option<u32> {
+    let header = find(trak, b"tkhd")?;
+    be_u32(header, if *header.first()? == 1 { 20 } else { 12 })
 }
 
 fn is_sound(trak: &[u8]) -> bool {
@@ -841,6 +913,7 @@ fn elst_trim(trak: &[u8], movie_timescale: u32, sample_rate: u32) -> Option<Audi
     Some(AudioTrim {
         priming: to_frames(media_time, media_timescale),
         valid: (duration > 0).then(|| to_frames(duration, movie_timescale)),
+        delay: 0,
     })
 }
 
@@ -866,7 +939,11 @@ fn itunsmpb(moov: &[u8]) -> Option<AudioTrim> {
             .collect();
         let priming = *fields.get(1)?;
         let valid = fields.get(3).copied().filter(|&n| n > 0);
-        return Some(AudioTrim { priming, valid });
+        return Some(AudioTrim {
+            priming,
+            valid,
+            delay: 0,
+        });
     }
     None
 }
@@ -936,6 +1013,22 @@ mod tests {
         reader.read_exact(&mut tail).unwrap();
         assert_eq!(&tail, b"ree");
         assert_eq!(std::fs::read(&file).unwrap(), original);
+    }
+
+    /// A movie in fragments has as many `trex` as tracks for the audio demuxer.
+    #[test]
+    fn hidden_tracks_are_not_extended_either() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let file = std::fs::File::open(fixtures.join("fragmented.mp4")).unwrap();
+        let mut bytes = Vec::new();
+        AudioTracks::open(file)
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        let moov = find(&bytes, b"moov").unwrap();
+        let count = |body: &[u8], kind| children(body).filter(|(k, _)| k == kind).count();
+        assert_eq!(count(moov, b"trak"), 1);
+        assert_eq!(count(find(moov, b"mvex").unwrap(), b"trex"), 1);
     }
 
     fn mvhd(timescale: u32) -> Vec<u8> {
@@ -1068,7 +1161,8 @@ mod tests {
             audio_trim(&path, 48_000),
             Some(AudioTrim {
                 priming: 2112,
-                valid: Some(48_000)
+                valid: Some(48_000),
+                delay: 0
             })
         );
     }
@@ -1103,7 +1197,8 @@ mod tests {
             audio_trim(&path, 48_000),
             Some(AudioTrim {
                 priming: 0x840,
-                valid: Some(0xBB80)
+                valid: Some(0xBB80),
+                delay: 0
             })
         );
     }
