@@ -23,6 +23,7 @@ TESTS = [
     ("fetch_ahead", "eyes", 5, []),
     ("quiet_scripts", "eyes", 10, []),
     ("own_folders", "eyes", 15, []),
+    ("h265", "eyes", 25, []),
 ]
 
 

@@ -1233,7 +1233,14 @@ pub struct MediaLibrary {
     /// When idle decoders were last closed ([`Self::now`]).
     swept: AtomicU64,
     /// Files that failed to open, with why ([`Self::open_error`]).
-    failed: Mutex<HashMap<PathBuf, String>>,
+    failed: Mutex<HashMap<PathBuf, Failure>>,
+}
+
+/// Why a file did not open.
+struct Failure {
+    why: String,
+    /// [`MediaError::needs_component`].
+    component: bool,
 }
 
 impl std::fmt::Debug for MediaLibrary {
@@ -1276,16 +1283,37 @@ impl MediaLibrary {
     /// it was tried (a codec the system lacks, a damaged file); `None` once
     /// it opens, or after [`Self::invalidate`].
     pub fn open_error(&self, path: &Path) -> Option<String> {
-        self.failed.lock().get(path).cloned()
+        Some(self.failed.lock().get(path)?.why.clone())
+    }
+
+    /// Whether the decoder component is what `path` needs. A movie that nobody tried yet
+    /// is opened for that, and closed again.
+    pub fn needs_component(&self, path: &Path) -> bool {
+        if let Some(failure) = self.failed.lock().get(path) {
+            return failure.component;
+        }
+        let open = |sources: &Sources| sources.slots.keys().any(|key| key.path == path);
+        if !crate::component::supports(path) || open(&self.sources.lock()) {
+            return false;
+        }
+        match self.formats.open(path, &OpenOptions::default()) {
+            Ok(_) => false,
+            Err(error) => {
+                self.failed(path, &error);
+                error.needs_component()
+            }
+        }
     }
 
     fn failed(&self, path: &Path, error: &MediaError) {
         if matches!(error, MediaError::Canceled) {
             return;
         }
-        self.failed
-            .lock()
-            .insert(path.to_owned(), error.to_string());
+        let failure = Failure {
+            why: error.to_string(),
+            component: error.needs_component(),
+        };
+        self.failed.lock().insert(path.to_owned(), failure);
     }
 
     /// Extracts embedded media under `dir` (e.g. the project's `cache/`

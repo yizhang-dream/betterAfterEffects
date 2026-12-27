@@ -11,6 +11,7 @@
 - [从 Illustrator 粘贴和传输](illustrator.md)：复制粘贴成可编辑的图层，传输面板（FMT），导入 `.ai` 和 PDF
 - [崩溃修复与安全模式](crash-recovery.md)
 - [代理](proxies.md)
+- [H.265 和别的视频格式](h265.md)：Windows 上读不出来时点一下下载解码组件，没有网络时怎么装
 - [无损 MOV（QuickTime Animation）](lossless-mov.md)
 - [动画预设](animation-presets.md)
 - [基本图形与基本属性](essential-graphics.md)

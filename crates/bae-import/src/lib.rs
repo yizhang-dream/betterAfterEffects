@@ -32,8 +32,9 @@ pub struct Probed {
     pub files: Vec<ImportFile>,
     pub photoshop: Vec<(PathBuf, Option<String>)>,
     pub failed: Vec<String>,
-    /// Some of `failed` can be read once the decoder of the system is installed.
-    pub needs_decoder: bool,
+    /// The names of those of `failed` that can be read once the decoder component is
+    /// installed.
+    pub need_decoder: Vec<String>,
     /// What is to be said of the others.
     pub notices: Vec<String>,
     /// Sequences whose frames are to be looked at one by one.
@@ -407,12 +408,10 @@ pub fn probe_file(
                 markers: xmp::file_markers(&info.path),
             });
         }
-        Err(
-            error @ (bae_media::MediaError::HevcDecoderUnavailable
-            | bae_media::MediaError::DecoderComponentRequired
-            | bae_media::MediaError::UnsupportedH264422TenBit),
-        ) => {
-            out.needs_decoder |= !bae_media::component::installed();
+        Err(error) if error.needs_component() => {
+            if !bae_media::component::installed() {
+                out.need_decoder.push(file_name(path));
+            }
             out.failed
                 .push(format!("{} — {}", file_name(path), tr(&error.to_string())));
         }
@@ -702,7 +701,7 @@ mod tests {
         let paths = [plain.clone(), dir.join("h264-422-10.mp4"), plain];
         let result = probe(&paths, &ImportDefaults::default());
         let available = bae_media::component::installed();
-        assert_eq!(result.needs_decoder, !available);
+        assert_eq!(result.need_decoder.is_empty(), available);
         assert_eq!(result.files.len(), 1 + usize::from(available));
         assert_eq!(result.failed.len(), usize::from(!available));
     }
@@ -729,7 +728,7 @@ mod tests {
         .map(|name| root.join(name));
         let result = probe(&paths, &ImportDefaults::default());
         assert!(result.failed.is_empty(), "{:?}", result.failed);
-        assert!(!result.needs_decoder);
+        assert!(result.need_decoder.is_empty());
         assert_eq!(result.files.len(), paths.len());
         for (i, file) in result.files.iter().enumerate() {
             assert_eq!(
@@ -757,7 +756,7 @@ mod tests {
             &mut HashSet::new(),
             &mut result,
         );
-        assert!(!result.needs_decoder);
+        assert!(result.need_decoder.is_empty());
         assert!(result.failed[0].contains("Blackmagic RAW"));
     }
 

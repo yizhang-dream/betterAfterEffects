@@ -20,6 +20,9 @@ pub(crate) enum Unavailable {
     Missing,
     /// The file is there, but cannot be read (the decoder's message).
     Unreadable(String),
+    /// The same, and the decoder component would read it
+    /// ([`crate::import::DecoderDialog`] offers it).
+    NeedsDecoder(String),
 }
 
 impl Unavailable {
@@ -29,7 +32,7 @@ impl Unavailable {
             Self::Missing => {
                 bae_ui::tr("The file is missing. Colour bars are shown instead.").to_owned()
             }
-            Self::Unreadable(why) => format!(
+            Self::Unreadable(why) | Self::NeedsDecoder(why) => format!(
                 "{} {}",
                 bae_ui::tr("BAE cannot read this file. Colour bars are shown instead."),
                 bae_ui::tr(why)
@@ -92,6 +95,45 @@ impl Snapshot {
         }
     }
 
+    /// The files that only the decoder component would read.
+    pub fn needing_decoder(&self) -> Vec<PathBuf> {
+        let needs = self
+            .items
+            .iter()
+            .filter(|(_, why)| matches!(why, Unavailable::NeedsDecoder(_)));
+        let mut files: Vec<_> = needs
+            .filter_map(|(item, _)| self.files.get(item))
+            .cloned()
+            .collect();
+        files.cold_sort();
+        files.dedup();
+        files
+    }
+
+    /// Opens the movies that nobody `tried` as they are now, also those of comps nobody
+    /// looked at yet: the user hears that a decoder is missing before an export does.
+    /// Whether one needs the decoder component.
+    fn try_movies(
+        &self,
+        library: &bae_media::MediaLibrary,
+        tried: &Mutex<HashMap<PathBuf, Stamp>>,
+    ) -> bool {
+        if bae_media::component::installed() {
+            return false;
+        }
+        let mut needed = false;
+        for path in self.files.values() {
+            let Some(&stamp) = self.stamps.get(path) else {
+                continue;
+            };
+            let before = tried.lock().unwrap().insert(path.clone(), stamp);
+            if before != Some(stamp) {
+                needed |= library.needs_component(path);
+            }
+        }
+        needed
+    }
+
     /// The items whose file was not found, in the project's order. (A
     /// placeholder never had one.)
     pub fn missing(&self, stage: &Stage) -> Vec<PrimPath> {
@@ -130,6 +172,13 @@ struct State {
     /// What the folder of the project has of the footage that is not where
     /// the project says. The worker's.
     look: Arc<Mutex<FolderLook>>,
+    /// The movies that were tried for whether they need the decoder component, as they
+    /// were then. The worker's.
+    tried: Arc<Mutex<HashMap<PathBuf, Stamp>>>,
+    /// What cannot be read is to be tried again ([`FootageStatus::try_again`]).
+    again: bool,
+    /// A movie turned out to need the component: the next scan is not to wait.
+    soon: bool,
 }
 
 #[derive(Clone, Default)]
@@ -154,6 +203,14 @@ impl FootageStatus {
     /// What was found last.
     pub fn latest(&self) -> Arc<Snapshot> {
         self.state.lock().unwrap().snapshot.clone()
+    }
+
+    /// The decoder component is there now: what needed it is opened anew, and everything
+    /// that shows it is drawn again.
+    pub fn try_again(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.again = true;
+        state.tried.lock().unwrap().clear();
     }
 
     /// A new set of references needs its first scan before the viewer can
@@ -205,8 +262,13 @@ impl FootageStatus {
             }
             return Some(state.snapshot.clone());
         }
-        if !state.running && state.checked.is_none_or(|at| at.elapsed() >= RECHECK) {
+        let due =
+            state.again || state.soon || state.checked.is_none_or(|at| at.elapsed() >= RECHECK);
+        if !state.running && due {
             state.running = true;
+            let again = std::mem::take(&mut state.again);
+            state.soon = false;
+            let tried = state.tried.clone();
             let inputs = state.inputs.clone();
             let previous = state.snapshot.clone();
             let library = crate::media_library::shared(resources);
@@ -216,19 +278,25 @@ impl FootageStatus {
             let spawned = std::thread::Builder::new()
                 .name("bae-footage-status".into())
                 .spawn(move || {
+                    if again && let Some(library) = &library {
+                        let files = previous.needing_decoder();
+                        files.iter().for_each(|path| library.invalidate(path));
+                    }
                     let mut next = check(&inputs, library.as_deref(), &mut look.lock().unwrap());
-                    let changed = previous.files != next.files || previous.stamps != next.stamps;
+                    let changed =
+                        again || previous.files != next.files || previous.stamps != next.stamps;
                     next.generation = previous.generation + u64::from(changed);
-                    if changed && let Some(library) = library {
-                        previous.invalidate_changes(&next, &library);
+                    if changed && let Some(library) = &library {
+                        previous.invalidate_changes(&next, library);
                     }
                     let mut state = shared.lock().unwrap();
                     state.running = false;
                     let stale = !Arc::ptr_eq(&inputs, &state.inputs);
                     let redraw =
                         stale || changed || state.checked.is_none() || previous.items != next.items;
+                    let next = Arc::new(next);
                     if !stale {
-                        state.snapshot = Arc::new(next);
+                        state.snapshot = next.clone();
                         state.checked = Some(Instant::now());
                     }
                     drop(state);
@@ -236,6 +304,14 @@ impl FootageStatus {
                         repaint.request_repaint();
                     }
                     repaint.request_repaint_after(RECHECK);
+                    // (Not in the scan: the viewer waits for that.)
+                    if !stale
+                        && let Some(library) = &library
+                        && next.try_movies(library, &tried)
+                    {
+                        shared.lock().unwrap().soon = true;
+                        repaint.request_repaint();
+                    }
                 });
             if let Err(e) = spawned {
                 tracing::warn!("footage status: {e}");
@@ -300,6 +376,7 @@ fn check(
     library: Option<&bae_media::MediaLibrary>,
     look: &mut FolderLook,
 ) -> Snapshot {
+    let has_decoder = bae_media::component::installed();
     let assets = match &inputs.project {
         Some(path) => match bae_render::AssetFiles::for_location(path, vec![]) {
             Ok(assets) => assets,
@@ -318,8 +395,13 @@ fn check(
             scan.items.insert(item.clone(), Unavailable::Missing);
             return;
         };
-        if let Some(why) = library.and_then(|l| l.open_error(&path)) {
-            let unreadable = Unavailable::Unreadable(why);
+        if let Some(library) = library
+            && let Some(why) = library.open_error(&path)
+        {
+            let unreadable = match !has_decoder && library.needs_component(&path) {
+                true => Unavailable::NeedsDecoder(why),
+                false => Unavailable::Unreadable(why),
+            };
             scan.items.insert(item.clone(), unreadable);
         }
         if let Some(&alphabetical) = inputs.sequences.get(item)
@@ -649,6 +731,66 @@ mod tests {
         // Relinked or reloaded: tried again.
         library.invalidate(&bad);
         assert_eq!(library.open_error(&bad), None);
+    }
+
+    /// A movie only the decoder component would read is found in a project nobody looked
+    /// at yet, once; after [`FootageStatus::try_again`] it is opened anew and what shows
+    /// it is drawn again.
+    #[test]
+    fn footage_that_needs_the_decoder_is_found_and_tried_again() {
+        if bae_media::component::installed() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("clip.mkv");
+        std::fs::write(&path, b"\x1a\x45\xdf\xa3 a movie of another kind").unwrap();
+        let mut reg = bae_model::CommandRegistry::with_builtins();
+        bae_motion::register_commands(&mut reg);
+        let mut stage = Stage::new();
+        let author = bae_model::AuthorId::new("user:test").unwrap();
+        let files = serde_json::json!({"files": [{"path": path}]});
+        reg.execute(&mut stage, &author, "item.import", files)
+            .unwrap();
+        let library = Arc::new(bae_media::MediaLibrary::new(
+            bae_media::MediaFormats::builtin(),
+            Arc::new(bae_media::FrameCache::new(1 << 20)),
+        ));
+        let mut resources = Resources::new();
+        resources.insert(library);
+        let ctx = egui::Context::default();
+        let status = FootageStatus::shared(&ctx);
+        let wait = |until: &dyn Fn(&Snapshot) -> bool| {
+            let started = Instant::now();
+            loop {
+                status.snapshot(&stage, &resources, &ctx);
+                let now = status.latest();
+                if until(&now) {
+                    break now;
+                }
+                assert!(
+                    started.elapsed() < Duration::from_secs(20),
+                    "{:?}",
+                    now.items
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let found = wait(&|s| !s.items.is_empty());
+        let named = |files: Vec<PathBuf>| -> Vec<String> {
+            let name = |p: &PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
+            files.iter().map(name).collect()
+        };
+        assert_eq!(named(found.needing_decoder()), ["clip.mkv"]);
+
+        // It is offered, once.
+        let mut decoder = crate::import::Decoder::default();
+        assert!(decoder.next(&ctx).is_some());
+        assert!(decoder.next(&ctx).is_none());
+
+        // (The component would be there now.)
+        status.try_again();
+        let again = wait(&|s| s.generation != found.generation && !s.items.is_empty());
+        assert_eq!(named(again.needing_decoder()), ["clip.mkv"]);
     }
 
     /// Footage a package names only is found beside it, in one look for all of
