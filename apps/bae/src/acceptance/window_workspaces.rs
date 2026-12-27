@@ -116,5 +116,9 @@ fn a_workspace_of_ae_becomes_one_of_the_users() {
     }
     // What BAE does not have is said.
     let alert = h.state().workspace.current_alert().unwrap();
-    assert!(alert.message.contains("com.example.none"), "{}", alert.message);
+    assert!(
+        alert.message.contains("com.example.none"),
+        "{}",
+        alert.message
+    );
 }

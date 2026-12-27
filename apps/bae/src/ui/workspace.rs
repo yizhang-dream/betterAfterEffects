@@ -280,7 +280,10 @@ pub fn register_panels(app: &mut bae_app::AppBuilder) {
     let id = bae_ui::action::ids::IMPORT_AE_WORKSPACES;
     let path = ["Window", "Workspace"];
     let item = bae_ui::MenuItemSpec::new(&path, "Import AE Workspaces...", id);
-    let (submenu, at) = (bae_ui::menu::MenuPos::new(0, 1), bae_ui::menu::MenuPos::new(2, 100));
+    let (submenu, at) = (
+        bae_ui::menu::MenuPos::new(0, 1),
+        bae_ui::menu::MenuPos::new(2, 100),
+    );
     let name = "menu.window.workspace.import_ae_workspaces";
     let _ = app.register(name, item.at(vec![submenu, at]));
 }
@@ -693,7 +696,8 @@ impl Workspace {
             self.workbench.save_soon();
         }
         if !left_out.is_empty() {
-            let text = tr("Imported. BAE does not have these panels, so they were left out: {panels}.");
+            let text =
+                tr("Imported. BAE does not have these panels, so they were left out: {panels}.");
             let text = text.replace("{panels}", &left_out.join(", "));
             let alert = bae_ui::dialog::Alert::ok(bae_ui::dialog::AlertKind::Info, text);
             self.alert(PendingAlert::new(alert));
