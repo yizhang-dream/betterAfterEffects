@@ -96,7 +96,7 @@ fn solids_transforms_keyframes(eval: &mut dyn CompEvaluator) {
 
 /// An effect that reads its own layer at another time gets it before its in point and
 /// after its out point too (AE 26.2.1: S_Retime, S_Trails on a trimmed clip). The comp
-/// does not show it there, and no other layer goes on.
+/// does not show it there, and no other layer is in it.
 #[test]
 fn a_layer_goes_on_past_its_points_for_its_own_effects() {
     let mut b = SceneBuilder::new();
@@ -121,9 +121,11 @@ fn a_layer_goes_on_past_its_points_for_its_own_effects() {
     for (at, shows) in [(0.5, false), (1.5, true), (2.0, false), (3.5, false)] {
         let read = eval.evaluate_beyond(&stage, &comp, t(at), &own).unwrap();
         assert!(there(&read, &own), "at {at}");
-        assert_eq!(there(&read, &other), shows, "at {at}");
+        assert!(!there(&read, &other), "at {at}");
         let shown = eval.evaluate(&stage, &comp, t(at)).unwrap();
-        assert_eq!(there(&shown, &own), shows, "at {at}");
+        for layer in [&own, &other] {
+            assert_eq!(there(&shown, layer), shows, "at {at}");
+        }
     }
 }
 
@@ -378,9 +380,10 @@ fn only_the_layer_that_goes_on_is_converted() {
     let drawn = |l: &bae_render::RenderLayer| !matches!(l.content, LayerContent::None);
     let there = layers.iter().map(|l| drawn(&find(&beyond, l).1));
     assert_eq!(there.collect::<Vec<_>>(), [true, false, false, true]);
-    // The frame after it is whole again.
+    // The frame after it is whole again, but for the layer that is over.
     let next = eval.evaluate(&stage, &comp, t(2.1)).unwrap();
-    assert!(next.layers.iter().all(drawn));
+    let there = layers.iter().map(|l| drawn(&find(&next, l).1));
+    assert_eq!(there.collect::<Vec<_>>(), [false, true, true, true]);
 }
 
 /// How long it takes in a comp of 1000 layers: `cargo test --release -p bae-render --test eval

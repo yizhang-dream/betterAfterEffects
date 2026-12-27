@@ -1383,6 +1383,24 @@ impl Shell {
             ids::NOTICE => {
                 if let Some(text) = inv.params["text"].as_str() {
                     self.say(text.to_owned(), inv.params["log"].as_str());
+                    if let Some(view) = &mut self.view {
+                        view.status.notice_action = ui::NoticeAction::of(&inv.params);
+                        view.status.notice_stays = inv.params["stays"] == true;
+                    }
+                }
+            }
+            ids::REVEAL_FILE => {
+                self.set_notice(String::new());
+                if let Some(path) = inv.params["path"].as_str() {
+                    let path = std::path::Path::new(path);
+                    let there = path.ancestors().find(|p| p.exists());
+                    bae_platform::reveal(there.unwrap_or(path));
+                }
+            }
+            ids::SHOW_PANEL => {
+                self.set_notice(String::new());
+                if let Some(panel) = inv.params["panel"].as_str() {
+                    self.workspace.show_panel(panel);
                 }
             }
             // Edit ▸ Purge: the motion module empties the memory caches; the
