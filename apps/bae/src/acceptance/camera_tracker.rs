@@ -200,3 +200,70 @@ fn marquee_and_context_actions_create_camera_keys_in_one_undo_step() {
         h.state().dispatched
     );
 }
+
+/// PROBE: `CLIPS=name=path,…` each analyzed `RUNS` times; cameras to `OUT/name.csv`.
+#[test]
+fn probe_clips() {
+    use std::fmt::Write as _;
+    let Ok(clips) = std::env::var("CLIPS") else { return };
+    let runs: usize = std::env::var("RUNS").map_or(1, |r| r.parse().unwrap());
+    let out = std::env::var("OUT").unwrap();
+    let missing = |p: &str| !std::path::Path::new(p).exists();
+    for clip in clips.split(',') {
+        let (name, path) = clip.split_once('=').unwrap();
+        if missing(path) { println!("DBG PROBE {name}: no file"); continue; }
+        for run in 0..runs {
+            let mut app = Gui::new();
+            assert!(app.with_gpu());
+            {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| println!("DBG with a card"));
+                let gpu = gpu().unwrap();
+                for task in warm_ups(&app) {
+                    if task.name() == "motion tracker" { task.run(&gpu).unwrap(); }
+                }
+            }
+            let mut h = gui_with(app);
+            let source = format!("var m=app.project.importFile(new ImportOptions(new File({path:?})));var c=app.project.items.addComp('clip',m.width,m.height,1,m.duration,m.frameRate);var l=c.layers.add(m);c.openInViewer();l.selected=true;l.property('ADBE Effect Parade').addProperty('ADBE 3D Tracker');1");
+            h.state_mut().dispatch(Invocation::with_params("script.run", serde_json::json!({"source": source})));
+            settle(&mut h);
+            let comp = h.state().active_comp().unwrap();
+            let plate = h.state().layers()[0].clone();
+            h.state().session().lock().selected_layers = vec![plate.clone()];
+            let effect = effect::effects_of(h.state().stage(), &plate)[0].clone();
+            let began = std::time::Instant::now();
+            let mut last = String::new();
+            let found = loop {
+                frame(&mut h);
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                if let Ok(s) = camera_track::attach::solution(h.state().stage(), &effect) { break Some(s); }
+                let texts = painted_texts(&h);
+                let said = texts.iter().find(|t| t.contains("Unable to") || t.contains("nsufficient") || t.contains("too few") || t.contains("racking stopped") || t.contains("were lost") || t.contains("consistent"));
+                if let Some(t) = said { last = t.to_string(); let lines: Vec<_> = texts.iter().filter(|x| x.starts_with("Typical") || x.starts_with("Tripod") || x.starts_with("Mostly")).collect(); last = format!("{last} {lines:?}"); break None; }
+                if began.elapsed().as_secs() > 150 { last = format!("nothing said: {:?}", texts.iter().filter(|t| t.len() > 12).take(30).collect::<Vec<_>>()); break None; }
+            };
+            let took = began.elapsed().as_secs_f32();
+            match found {
+                Some(s) => {
+                    println!("DBG PROBE {name} run {run}: {:?} {:.4} points {} in {took:.1} s", s.method, s.error, s.points.len());
+                    let info = query::comp_info(h.state().stage(), &comp).unwrap();
+                    let mut text = format!("{},{}\n", info.width, info.height);
+                    for f in &s.frames {
+                        let (p, q) = (f.camera.position(), f.camera.quat());
+                        let (x, y, z) = q.to_euler(bae_anim::glam::EulerRot::XYZ);
+                        let _ = writeln!(text, "{},{},{},{},{},{},0,0,0,{}", p.x, p.y, p.z, x.to_degrees(), y.to_degrees(), z.to_degrees(), f.camera.zoom);
+                    }
+                    std::fs::write(format!("{out}/{name}.csv"), text).unwrap();
+                }
+                None => println!("DBG PROBE {name} run {run}: no camera in {took:.1} s: {last}"),
+            }
+        }
+    }
+}
+
+fn warm_ups(app: &Gui) -> Vec<std::sync::Arc<dyn bae_gpu::WarmUp>> {
+    app.app
+        .get_registry::<dyn bae_gpu::WarmUp>()
+        .map(|r| r.snapshot().iter().map(|e| e.item().clone()).collect())
+        .unwrap_or_default()
+}
