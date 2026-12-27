@@ -223,13 +223,16 @@ impl Whose {
         }
     }
 
-    /// `message` of a commit, with what it brings back.
-    pub fn told(&mut self, message: &str) -> Option<String> {
+    /// `message` of a commit, with what it brings back; `me`: of others' only.
+    pub fn told(&mut self, message: &str, me: Option<u64>) -> Option<String> {
         if self.fresh.is_empty() && self.revived.is_empty() {
             return None;
         }
         let mut fresh = std::mem::take(&mut self.fresh);
         let revived = std::mem::take(&mut self.revived);
+        if let Some(me) = me {
+            fresh.retain(|_, old| old.is_some_and(|w| w.peer != me));
+        }
         if fresh.len() > TOLD {
             fresh.clear();
         }

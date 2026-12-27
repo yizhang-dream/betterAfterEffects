@@ -195,8 +195,8 @@ pub struct Stage {
     #[cfg(test)]
     pub(crate) looks_anew: bool,
     edit_target: SublayerId,
-    undo: FxHashMap<AuthorId, Vec<UndoEntry>>,
-    redo: FxHashMap<AuthorId, Vec<UndoEntry>>,
+    undo: FxHashMap<AuthorId, VecDeque<UndoEntry>>,
+    redo: FxHashMap<AuthorId, VecDeque<UndoEntry>>,
     /// Counts the steps made, undone and imported.
     clock: u64,
     /// When each author last made (or undid) one; `None`: whoever is elsewhere.
@@ -926,9 +926,9 @@ impl Stage {
     fn push_step(&mut self, author: &AuthorId, entry: UndoEntry, undo: bool) {
         let to = if undo { &mut self.undo } else { &mut self.redo };
         let stack = to.entry(author.clone()).or_default();
-        stack.push(entry);
+        stack.push_back(entry);
         if stack.len() > self.undo_limit {
-            stack.remove(0);
+            stack.pop_front();
         }
     }
 
@@ -964,7 +964,7 @@ impl Stage {
             };
             let undo = origin != EventOrigin::Undo || entry.of.is_some();
             let stack = if undo { &mut self.undo } else { &mut self.redo };
-            let last = stack.get_mut(author).and_then(|s| s.last_mut());
+            let last = stack.get_mut(author).and_then(|s| s.back_mut());
             match last {
                 // The group's earlier step: revert this transaction's edits
                 // first, then the earlier ones. The step keeps its name unless
@@ -1022,9 +1022,10 @@ impl Stage {
             format!("{:x}", h.finish())
         };
         let message = serde_json::json!({ "author": author, "label": label, "at": at }).to_string();
+        let alone = !self.names_apart && self.wrote.iter().all(|(who, _)| who.is_some());
         for id in touched {
             if let Some(layer) = self.sublayers.get_mut(id) {
-                layer.commit(&message);
+                layer.commit(&message, alone);
             }
         }
     }
@@ -1051,17 +1052,17 @@ impl Stage {
 
     /// Label of the step [`Stage::undo`] would revert.
     pub fn undo_label(&self, author: &AuthorId) -> Option<&str> {
-        self.undo.get(author)?.last().map(|e| e.label.as_str())
+        self.undo.get(author)?.back().map(|e| e.label.as_str())
     }
 
     pub fn redo_label(&self, author: &AuthorId) -> Option<&str> {
-        self.redo.get(author)?.last().map(|e| e.label.as_str())
+        self.redo.get(author)?.back().map(|e| e.label.as_str())
     }
 
     fn replay(&mut self, author: &AuthorId, undo: bool) -> Option<StageEvent> {
         self.end_preview();
         let source = if undo { &mut self.undo } else { &mut self.redo };
-        let entry = source.get_mut(author)?.pop()?;
+        let entry = source.get_mut(author)?.pop_back()?;
         match entry.of.clone() {
             // They took back a step of somebody else.
             Some(of) if undo => Some(self.give_back_step(author, entry, of)),
@@ -1114,7 +1115,7 @@ impl Stage {
     ) -> Option<StageEvent> {
         let steps = self.undo.get_mut(author)?;
         let at = steps.iter().position(|s| s.at == step)?;
-        let entry = steps.remove(at);
+        let entry = steps.remove(at)?;
         let done = self.revert(author, entry.edits, &entry.left, Some(&entry.seen));
         let of = StepOf {
             author: author.clone(),

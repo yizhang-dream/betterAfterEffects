@@ -1212,8 +1212,10 @@ impl Sublayer {
         changes
     }
 
-    pub(crate) fn commit(&mut self, message: &str) {
-        match self.whose.told(message) {
+    /// `alone`: nobody else has the project, or had since it was opened.
+    pub(crate) fn commit(&mut self, message: &str, alone: bool) {
+        let me = alone.then(|| self.doc.peer_id());
+        match self.whose.told(message, me) {
             Some(told) => self.doc.set_next_commit_message(&told),
             None => self.doc.set_next_commit_message(message),
         }
@@ -1223,7 +1225,7 @@ impl Sublayer {
     /// [`Self::commit`] as part of the step whose message this is, if known.
     fn commit_as(&mut self, message: Option<&str>) {
         match message {
-            Some(message) => self.commit(message),
+            Some(message) => self.commit(message, false),
             None => self.doc.commit(),
         }
     }
@@ -1723,11 +1725,18 @@ impl Sublayer {
         let Some(parent) = self.parent_id(&into) else {
             return stay(revert.parent.and_then(|id| self.who_deleted(id)));
         };
-        let is = into.child_unchecked(to.name());
+        // (Somebody may have renamed it meanwhile.)
+        let meta = self.tree.get_meta(id)?;
+        let (stored, spec) = read_spec(&meta);
+        let name = if to.name() == path.name() {
+            &*stored
+        } else {
+            to.name()
+        };
+        let is = into.child_unchecked(name);
         // Something is said about the prim again since: that is where this goes.
         if let Some(other) = self.by_path.get(&is).copied()
-            && let Ok(meta) = self.tree.get_meta(id)
-            && read_spec(&meta).1.says_nothing()
+            && spec.says_nothing()
         {
             self.whose.stand_for(id, other);
             return Ok(Reverted {
@@ -1739,7 +1748,7 @@ impl Sublayer {
         let taken = self.by_path.contains_key(&is) && !named_apart(path.name(), id);
         let is = match taken {
             true => self.free_path(&is, None, None),
-            false => is,
+            false => child_path(&into, is.name(), id, |p| self.by_path.contains_key(p)),
         };
         let beside = careful.then(|| self.next_to(parent, revert.beside, id));
         let len = self.child_ids(parent).len();
@@ -1747,8 +1756,7 @@ impl Sublayer {
         let crowded = self.crowded(parent, at, None);
         self.tree.to_handler().bring_back(id, parent, at)?;
         self.uncrowd(crowded);
-        if taken || to.name() != path.name() {
-            let meta = self.tree.get_meta(id)?;
+        if taken || *name != *stored {
             let mut marks = Vec::new();
             marked(&mut marks, &meta, (K_NAME, Part::Name), Some(is.name()))?;
             for mark in marks {
@@ -3166,7 +3174,7 @@ mod tests {
         for i in 0..=8 {
             writer.apply(&key(i * 10, 1.)).unwrap();
         }
-        writer.commit("curve");
+        writer.commit("curve", true);
         let mut reader =
             Sublayer::from_snapshot(SublayerId::root(), &writer.export_snapshot().unwrap())
                 .unwrap();
@@ -3178,7 +3186,7 @@ mod tests {
                 time: Time(70),
             })
             .unwrap();
-        writer.commit("edit");
+        writer.commit("edit", true);
         let changes = reader
             .import(&writer.export_updates(&reader.version()).unwrap())
             .unwrap();
@@ -3355,7 +3363,7 @@ mod tests {
         layer.revert(&deleted, None, None, None).unwrap();
         layer.assert_order_is_loros();
         assert_eq!(layer.names("/c/a"), ["inner"]);
-        layer.commit("edits");
+        layer.commit("edits", true);
 
         // Another peer gets all of it, then both add children to /c at once.
         let mut other = Sublayer::new(SublayerId::root());
@@ -3367,8 +3375,8 @@ mod tests {
         let (mine, theirs) = (layer.version(), other.version());
         create(&mut layer, "/c/mine", Some(1));
         create(&mut other, "/c/theirs", Some(1));
-        layer.commit("mine");
-        other.commit("theirs");
+        layer.commit("mine", false);
+        other.commit("theirs", false);
         layer
             .import(&other.export_updates(&theirs).unwrap())
             .unwrap();
