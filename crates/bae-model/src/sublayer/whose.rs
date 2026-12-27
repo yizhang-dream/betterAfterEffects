@@ -40,6 +40,9 @@ const TOLD: usize = 512;
 const K_BACK: &str = "back";
 const K_REVIVED: &str = "revived";
 
+/// The writes the parts of something are from.
+pub(crate) type Writes = Vec<(Part, Option<Write>)>;
+
 /// What of a prim (or of the sublayer's metadata) is somebody's, each on its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Part {
@@ -128,13 +131,80 @@ pub(crate) struct Whose {
     fresh: BTreeMap<Lamport, Option<Write>>,
     /// The moves among them that brought a deleted prim back.
     revived: Vec<Lamport>,
-    /// Where a write was taken back (or done again) while another covers it:
-    /// what there is instead of it when that is taken away.
-    instead: FxHashMap<Spot, (Old, Option<Write>)>,
-    /// What such a write was, once seen: for doing it again.
-    held: FxHashMap<Spot, Old>,
+    /// Of several authors in this program, whose steps on one part are undone
+    /// and done again in any order: it is always as if those undone had not
+    /// been, and the others in the order they were made.
+    turns: Turns,
+    /// The last write there is; `None`: to be looked up.
+    pub until: Option<Lamport>,
     /// Nodes of an empty `over` that is gone, and the ones about the same prim now.
     stands: FxHashMap<TreeID, TreeID>,
+}
+
+/// See [`Whose::turns`].
+#[derive(Default)]
+struct Turns {
+    /// The writes of undone steps.
+    gone: FxHashSet<Spot>,
+    /// What was there before a step's write.
+    under: FxHashMap<Spot, (Old, Option<Write>)>,
+    /// A step that was done again under a later one: what it wrote, on what.
+    over: FxHashMap<Spot, (Old, Option<Write>)>,
+    /// What a write was, where something else covered it.
+    held: FxHashMap<Spot, Old>,
+}
+
+impl Turns {
+    /// What there is where `old`, by the write `was`, is to be.
+    fn settle(&mut self, spot: Spot, mut old: Old) -> (Old, Option<Write>) {
+        let mut at = spot;
+        // (They go round only in a damaged file.)
+        for _ in 0..1000 {
+            let under = self.gone.contains(&at).then(|| self.under.get(&at));
+            let Some((next, write)) = under.flatten().or_else(|| self.over.get(&at)).cloned()
+            else {
+                break;
+            };
+            let there = (at.0, at.1.clone(), at.2, write);
+            self.held.insert(at, old);
+            (old, at) = (next, there);
+        }
+        (old, at.3)
+    }
+
+    /// Where `write` hangs over another no more.
+    fn unhang(&mut self, spot: &Spot) {
+        let on = self.over.iter().find(|(on, (_, write))| {
+            (on.0, &on.1, on.2, *write) == (spot.0, &spot.1, spot.2, spot.3)
+        });
+        let Some(on) = on.map(|(on, _)| on.clone()) else {
+            return;
+        };
+        match self.over.remove(spot) {
+            Some(next) => _ = self.over.insert(on, next),
+            None => _ = self.over.remove(&on),
+        }
+    }
+
+    /// The step of `spot`, which wrote `value`, was done again on `on`, under a
+    /// later one.
+    fn hang(&mut self, spot: Spot, value: Old, on: Spot) {
+        let later = |write: Option<Write>| write.map(|w| (w.lamport, w.peer));
+        let mut at = on;
+        for _ in 0..1000 {
+            match self.over.get(&at) {
+                Some((_, next)) if later(*next) < later(spot.3) => at.3 = *next,
+                _ => break,
+            }
+        }
+        if at == spot {
+            return;
+        }
+        let write = spot.3;
+        if let Some(next) = self.over.insert(at, (value, write)) {
+            self.over.insert(spot, next);
+        }
+    }
 }
 
 impl Whose {
@@ -155,6 +225,9 @@ impl Whose {
 
     /// `message` of a commit, with what it brings back.
     pub fn told(&mut self, message: &str) -> Option<String> {
+        if self.fresh.is_empty() && self.revived.is_empty() {
+            return None;
+        }
         let mut fresh = std::mem::take(&mut self.fresh);
         let revived = std::mem::take(&mut self.revived);
         if fresh.len() > TOLD {
@@ -163,16 +236,20 @@ impl Whose {
         if fresh.is_empty() && revived.is_empty() {
             return None;
         }
-        let mut message: serde_json::Map<_, _> = serde_json::from_str(message).ok()?;
+        // (Into the object `message` is, without reading it.)
+        let mut told = message.strip_suffix('}')?.to_owned();
         let back = fresh.into_iter().map(|(at, old)| {
             let old = old.unwrap_or(IdLp::new(0, 0));
-            serde_json::json!([at, old.peer, old.lamport])
+            format!("[{at},{},{}]", old.peer, old.lamport)
         });
-        message.insert(K_BACK.into(), back.collect());
+        let back: Vec<String> = back.collect();
+        told += &format!(",\"{K_BACK}\":[{}]", back.join(","));
         if !revived.is_empty() {
-            message.insert(K_REVIVED.into(), revived.into());
+            let revived: Vec<String> = revived.iter().map(u32::to_string).collect();
+            told += &format!(",\"{K_REVIVED}\":[{}]", revived.join(","));
         }
-        Some(serde_json::Value::Object(message).to_string())
+        told.push('}');
+        Some(told)
     }
 
     /// `write` brought back a deleted prim, put there by `old`.
@@ -181,15 +258,8 @@ impl Whose {
         self.revived.extend(write.map(|w| w.lamport));
     }
 
-    /// Nothing was taken back while covered: undoing the last step needs no look
-    /// at what is under it.
-    pub fn is_plain(&self) -> bool {
-        self.instead.is_empty()
-    }
-
     pub fn forget(&mut self) {
-        self.instead.clear();
-        self.held.clear();
+        self.turns = Turns::default();
         self.stands.clear();
     }
 
@@ -290,7 +360,7 @@ impl<'l> Reader<'l> {
 }
 
 /// Of what BAE notes by itself.
-pub(super) fn is_books(by: &AuthorId) -> bool {
+pub(crate) fn is_books(by: &AuthorId) -> bool {
     by.as_str() == AuthorId::system().as_str()
 }
 
@@ -301,21 +371,20 @@ fn map_in(map: &LoroMap, key: &str) -> Option<LoroMap> {
     }
 }
 
-/// Runs `write` on the entry `key` of `map` and notes the write it made.
+/// Sets the entry of `map` and notes the write that makes.
 pub(super) fn marked(
     marks: &mut Vec<Mark>,
     map: &LoroMap,
-    key: &str,
-    part: Part,
-    write: impl FnOnce() -> Result<()>,
+    (key, part): (&str, Part),
+    value: Option<impl Into<LoroValue>>,
 ) -> Result<()> {
-    let entries = map.to_handler();
-    let was = entries.get_last_write(key);
-    write()?;
-    let is = entries.get_last_write(key);
-    if was != is {
-        marks.push(Mark { part, was, is });
-    }
+    let wrote = map.to_handler();
+    let wrote = wrote.set_marked(key, value.map(Into::into), false)?;
+    marks.extend(wrote.map(|(was, is)| Mark {
+        part,
+        was,
+        is: Some(is),
+    }));
     Ok(())
 }
 
@@ -360,16 +429,6 @@ impl Sublayer {
         self.tree.to_handler().get_last_move_idlp(&id)
     }
 
-    /// Undo steps are gone: nothing they left needs to be known.
-    pub(crate) fn forget_covered(&mut self) {
-        self.whose.forget();
-    }
-
-    /// See [`Whose::is_plain`].
-    pub(crate) fn nothing_covered(&self) -> bool {
-        self.whose.is_plain()
-    }
-
     /// Who of others than `me` has said something about the attribute since
     /// `since`.
     pub(crate) fn others_opinion(
@@ -386,6 +445,14 @@ impl Sublayer {
         new.find_map(|write| reader.theirs(Some(write).filter(|w| w.lamport > since), me))
     }
 
+    /// [`Self::latest`] of a sublayer whose steps are all told ([`Self::commit`]).
+    pub(crate) fn until(&mut self) -> Lamport {
+        match self.whose.until {
+            Some(until) => until,
+            None => *self.whose.until.insert(self.latest()),
+        }
+    }
+
     /// The last write there is.
     pub(crate) fn latest(&self) -> Lamport {
         let ids = self.doc.oplog_frontiers();
@@ -397,19 +464,18 @@ impl Sublayer {
     }
 
     /// Writes `part` once more as it is: Loro does nothing for a value that is
-    /// there, but whose it is has changed.
-    pub(super) fn write_again(&self, id: TreeID, attr: &str, part: Part) -> Result<()> {
-        if let Some((map, key)) = self.entry(id, attr, part) {
-            match map.get(&key) {
-                Some(ValueOrContainer::Value(value)) => {
-                    let value: LoroValue = value;
-                    map.to_handler().insert_without_skipping(&key, value)?;
-                }
-                Some(_) => {}
-                None => map.delete(&key)?,
-            }
-        }
-        Ok(())
+    /// there, but whose it is has changed. The write that made.
+    pub(super) fn write_again(&self, id: TreeID, attr: &str, part: Part) -> Result<Option<Write>> {
+        let Some((map, key)) = self.entry(id, attr, part) else {
+            return Ok(None);
+        };
+        let value = match map.get(&key) {
+            Some(ValueOrContainer::Value(value)) => Some(value),
+            Some(_) => return Ok(None),
+            None => None,
+        };
+        let wrote = map.to_handler().set_marked(&key, value, true)?;
+        Ok(wrote.map(|(_, is)| is))
     }
 
     /// Siblings Loro gives new positions when something is put at `at`: it
@@ -481,7 +547,7 @@ impl Sublayer {
                     let counts = write.lamport > since
                         && *key != *skip
                         && (removals || map.get(&key).is_some());
-                    reader.theirs(Some(write).filter(|_| counts), me)
+                    counts.then(|| reader.theirs(Some(write), me)).flatten()
                 })
             };
             if made && let Some(by) = theirs(&meta, K_ATTRS) {
@@ -548,6 +614,7 @@ impl Sublayer {
                 let Some(by) = reader.theirs(write, me) else {
                     return;
                 };
+                let write = reader.whose(write);
                 if **layer != self.id || write.is_some_and(|w| self.knew(w, *made)) {
                     used.push((of.clone(), by));
                 }
@@ -573,27 +640,35 @@ impl Sublayer {
         change.id.peer == made.peer || before.is_none_or(|vv| vv.includes_id(made.id()))
     }
 
-    /// `old` of `spot`, or what there is instead of it by now, and the write that is.
-    pub(super) fn or_instead(
+    /// `old`, by the write `was`, or what there is instead of it by now, and
+    /// the write that is.
+    pub(super) fn settled(
         &mut self,
         (id, attr, part): (TreeID, &str, Part),
-        mut old: Old,
-        mut was: Option<Write>,
+        old: Old,
+        was: Option<Write>,
     ) -> (Old, Option<Write>) {
-        // (Bounded like `Reader::whose`.)
-        for _ in 0..1000 {
-            let spot = (id, attr.to_owned(), part, Reader::new(self).whose(was));
-            let Some((instead, write)) = self.whose.instead.get(&spot).cloned() else {
-                break;
-            };
-            self.whose.held.insert(spot, old);
-            (old, was) = (instead, write);
+        let turns = &self.whose.turns;
+        if turns.gone.is_empty() && turns.over.is_empty() {
+            return (old, was);
         }
-        (old, was)
+        let spot = (id, attr.to_owned(), part, Reader::new(self).whose(was));
+        self.whose.turns.settle(spot, old)
     }
 
-    /// The parts of `revert` were not taken back: something else covers them.
-    pub(super) fn covered(&mut self, id: TreeID, attr: &str, revert: &Revert) {
+    /// See [`Whose::turns`]: nothing is out of turn.
+    pub(crate) fn in_turn(&self) -> bool {
+        self.whose.turns.gone.is_empty() && self.whose.turns.over.is_empty()
+    }
+
+    /// Undo steps are gone: nothing about them needs to be known.
+    pub(crate) fn forget_turns(&mut self) {
+        self.whose.forget();
+    }
+
+    /// The step of `revert` is undone (or done again), also where something
+    /// `covers` what it wrote.
+    pub(super) fn turned(&mut self, id: TreeID, attr: &str, revert: &Revert, covers: bool) {
         let Act::Do(op) = &revert.act else {
             return;
         };
@@ -602,19 +677,34 @@ impl Sublayer {
                 continue;
             };
             let mut reader = Reader::new(self);
-            let (is, was) = (reader.whose(mark.is), reader.whose(mark.was));
             let spot = |write| (id, attr.to_owned(), mark.part, write);
-            let instead = &mut self.whose.instead;
-            if instead.get(&spot(was)).is_some_and(|(_, w)| *w == is) {
-                instead.remove(&spot(was));
+            let is = spot(reader.whose(mark.is));
+            let was = spot(reader.whose(mark.was));
+            let turns = &mut self.whose.turns;
+            if !revert.again {
+                turns.unhang(&is);
+                turns.under.insert(is.clone(), (old, was.3));
+                turns.gone.insert(is);
+                continue;
             }
-            instead.insert(spot(is), (old, was));
+            turns.gone.remove(&was);
+            if covers {
+                // (On what is under it now.)
+                let mut on = is;
+                for _ in 0..1000 {
+                    match turns.under.get(&on).filter(|_| turns.gone.contains(&on)) {
+                        Some((_, write)) => on.3 = *write,
+                        None => break,
+                    }
+                }
+                turns.hang(was, old, on);
+            }
         }
     }
 
-    /// The step of `revert`, not taken back before, is done again: what covers
-    /// it covers it again. If nothing does by now, it is there again.
-    pub(crate) fn uncovered(&mut self, revert: &Revert) -> Result<Vec<Change>> {
+    /// `revert` was left when its step was undone (or done again); now that is
+    /// done again (or undone). If nothing covers it by now, it is there again.
+    pub(crate) fn turned_back(&mut self, revert: &Revert) -> Result<Vec<Change>> {
         let mut changes = Vec::new();
         let (Act::Do(op), Some(id)) = (&revert.act, revert.node) else {
             return Ok(changes);
@@ -623,46 +713,68 @@ impl Sublayer {
             return Ok(changes);
         };
         for mark in &revert.marks {
-            let is = Reader::new(self).whose(mark.is);
-            let spot = (id, attr.to_owned(), mark.part, is);
-            let Some((old, was)) = self.whose.instead.get(&spot).cloned() else {
+            let mut reader = Reader::new(self);
+            let spot = |write| (id, attr.to_owned(), mark.part, write);
+            let is = spot(reader.whose(mark.is));
+            let was = spot(reader.whose(mark.was));
+            let turns = &mut self.whose.turns;
+            if revert.again {
+                turns.unhang(&was);
+                turns.gone.insert(was);
+                continue;
+            }
+            if !turns.gone.remove(&is) {
+                continue;
+            }
+            let (Some((old, _)), Some(held)) =
+                (turns.under.get(&is).cloned(), turns.held.get(&is).cloned())
+            else {
                 continue;
             };
-            let (_, end) = self.or_instead((id, attr, mark.part), old, was);
-            self.whose.instead.remove(&spot);
-            let mut reader = Reader::new(self);
+            let (_, under) = turns.settle(was, old);
             let now = self.last_write(id, attr, mark.part);
-            if reader.whose(now) == reader.whose(end)
-                && let Some(held) = self.whose.held.remove(&spot)
-            {
-                let mut spec = self.attr(&path, attr).cloned().unwrap_or_default();
-                held.put(&mut spec);
-                let applied = self.apply(&Op::SetAttr {
-                    path: path.clone(),
-                    attr: attr.to_owned(),
-                    spec: Some(spec),
-                })?;
-                changes.extend(applied.changes);
-                self.settle_mark(id, attr, mark.part, now, mark.is)?;
+            if Reader::new(self).whose(now) != under {
+                continue;
             }
+            let mut spec = self.attr(&path, attr).cloned().unwrap_or_default();
+            held.put(&mut spec);
+            let applied = self.apply(&Op::SetAttr {
+                path: path.clone(),
+                attr: attr.to_owned(),
+                spec: Some(spec),
+            })?;
+            changes.extend(applied.changes);
+            let there = [Mark {
+                was: mark.is,
+                ..*mark
+            }];
+            self.settle_marks(id, attr, &there, &applied.marks)?;
+            self.whose.until = None;
         }
         Ok(changes)
     }
 
-    /// `part` was written, or should have been (`before`: the write it was
-    /// from), and is as good as `old` now.
-    pub(super) fn settle_mark(
+    /// The parts of `marks` are as they were before their step again, by the
+    /// writes of `wrote`, and as good as those they were from then.
+    pub(super) fn settle_marks(
         &mut self,
         id: TreeID,
         attr: &str,
-        part: Part,
-        before: Option<Write>,
-        old: Option<Write>,
+        marks: &[Mark],
+        wrote: &[Mark],
     ) -> Result<()> {
-        if self.last_write(id, attr, part) == before {
-            self.write_again(id, attr, part)?;
+        for mark in marks {
+            let write = match wrote.iter().find(|w| w.part == mark.part) {
+                Some(wrote) => wrote.is,
+                // (Where it is already, nothing moves it.)
+                None if mark.part == Part::Place => None,
+                None => {
+                    self.whose.until = None;
+                    self.write_again(id, attr, mark.part)?
+                }
+            };
+            self.whose.bring(write, mark.was);
         }
-        self.whose.bring(self.last_write(id, attr, part), old);
         Ok(())
     }
 }

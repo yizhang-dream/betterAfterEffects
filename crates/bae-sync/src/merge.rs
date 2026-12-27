@@ -286,6 +286,7 @@ pub fn apply_merge(
     before_name: &str,
 ) -> Result<MergeRecord, SyncError> {
     let before = history.create_checkpoint(line, target, author, before_name, "")?;
+    let undo = target.undo_of_merge(prepared.undo);
     for (id, bytes) in &prepared.updates {
         target.import_updates(id, bytes)?;
     }
@@ -297,7 +298,7 @@ pub fn apply_merge(
     {
         history.set_branch_stack(b, author, target.layer_stack())?;
     }
-    target.push_undo(author, &prepared.label, prepared.undo);
+    target.push_undo(author, &prepared.label, undo);
     history.record_merge(author, &prepared.source, line, &before.id)
 }
 

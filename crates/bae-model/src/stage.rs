@@ -16,7 +16,7 @@ use crate::op::{Edit, Op};
 use crate::path::PrimPath;
 use crate::prim::{PrimSpec, PrimType, Specifier};
 use crate::proposal_meta;
-use crate::sublayer::{Left, Part, Revert, Stay, Stays, Sublayer, Write};
+use crate::sublayer::{Left, Revert, Stay, Stays, Sublayer, Writes, is_books};
 use crate::value::Value;
 
 /// Default maximum of undo steps kept per author ([`Stage::set_undo_limit`]).
@@ -78,7 +78,18 @@ struct UndoEntry {
 }
 
 /// How far each sublayer was: what was written later is new.
-type Seen = Vec<(SublayerId, loro::Lamport)>;
+#[derive(Clone, Debug, Default)]
+struct Seen {
+    stack: std::sync::Arc<[SublayerId]>,
+    until: Box<[loro::Lamport]>,
+}
+
+impl Seen {
+    fn until(&self, id: &SublayerId) -> loro::Lamport {
+        let at = self.stack.iter().position(|s| s == id);
+        at.map_or(0, |at| self.until[at])
+    }
+}
 
 /// A step of an author.
 #[derive(Clone, Debug)]
@@ -117,7 +128,8 @@ struct Ending<'a> {
 /// What takes a merge back, as it was before it ([`Stage::undo_of_merge`]).
 #[derive(Default)]
 pub struct MergeUndo {
-    edits: Vec<(Edit, Vec<(Part, Option<Write>)>)>,
+    /// Each with the writes the parts it is about were from.
+    edits: Vec<(Edit, Writes)>,
 }
 
 impl From<Vec<Edit>> for MergeUndo {
@@ -188,7 +200,9 @@ pub struct Stage {
     /// Counts the steps made, undone and imported.
     clock: u64,
     /// When each author last made (or undid) one; `None`: whoever is elsewhere.
-    wrote: FxHashMap<Option<AuthorId>, u64>,
+    wrote: Vec<(Option<AuthorId>, u64)>,
+    /// The stack, shared by the steps ([`Seen`]).
+    shared_stack: std::sync::Arc<[SublayerId]>,
     /// Undo steps kept per author (AE: Preferences > General > Levels of Undo).
     undo_limit: usize,
     subscribers: Vec<(SubscriptionId, Subscriber)>,
@@ -347,7 +361,8 @@ impl Stage {
             undo: FxHashMap::default(),
             redo: FxHashMap::default(),
             clock: 0,
-            wrote: FxHashMap::default(),
+            wrote: Vec::new(),
+            shared_stack: Default::default(),
             undo_limit: DEFAULT_UNDO_LIMIT,
             subscribers: Vec::new(),
             next_subscription: 0,
@@ -412,7 +427,7 @@ impl Stage {
         self.undo.clear();
         self.redo.clear();
         for layer in self.sublayers.values_mut() {
-            layer.forget_covered();
+            layer.forget_turns();
         }
     }
 
@@ -935,10 +950,7 @@ impl Stage {
                 changes.extend(layer.settle_names());
             }
         }
-        self.clock += 1;
-        if *author != AuthorId::system() {
-            self.wrote.insert(Some(author.clone()), self.clock);
-        }
+        self.note_write(Some(author));
         if !(done.back.is_empty() && done.left.is_empty() && rest.is_empty()) {
             let mut entry = UndoEntry {
                 label: label.to_owned(),
@@ -1160,29 +1172,43 @@ impl Stage {
         event
     }
 
-    /// Whether nobody but `author` has written since `at`, nor is
-    /// anything as the last step left it because of somebody.
+    /// Whether undo needs no look at whose what is: nobody but `author` has
+    /// written since `at`, or has steps to undo or to do again here.
     fn nobody_since(&self, author: &AuthorId, at: u64) -> bool {
         let others = self
             .wrote
             .iter()
-            .filter(|(who, _)| who.as_ref() != Some(author));
+            .filter(|(w, _)| w.as_ref() != Some(author));
         let quiet = others.map(|(_, when)| *when).all(|when| when < at);
-        quiet && self.sublayers.values().all(Sublayer::nothing_covered)
+        let mut steps = self.undo.iter().chain(&self.redo);
+        quiet
+            && steps.all(|(who, steps)| who == author || is_books(who) || steps.is_empty())
+            && self.sublayers.values().all(Sublayer::in_turn)
     }
 
-    /// Somebody elsewhere wrote.
-    fn note_import(&mut self) {
+    /// `who` wrote (`None`: somebody elsewhere). What BAE notes by itself is
+    /// nobody's.
+    fn note_write(&mut self, who: Option<&AuthorId>) {
         self.clock += 1;
-        self.wrote.insert(None, self.clock);
+        match self.wrote.iter_mut().find(|(w, _)| w.as_ref() == who) {
+            Some((_, when)) => *when = self.clock,
+            None if who.is_some_and(is_books) => {}
+            None => self.wrote.push((who.cloned(), self.clock)),
+        }
     }
 
-    fn seen(&self) -> Seen {
+    fn seen(&mut self) -> Seen {
         if self.stack.len() < 2 {
-            return Vec::new();
+            return Seen::default();
         }
-        let layers = self.sublayers.iter();
-        layers.map(|(id, l)| (id.clone(), l.latest())).collect()
+        if *self.shared_stack != self.stack[..] {
+            self.shared_stack = self.stack[..].into();
+        }
+        let until = |id| self.sublayers.get_mut(id).map_or(0, Sublayer::until);
+        Seen {
+            stack: self.shared_stack.clone(),
+            until: self.stack.iter().map(until).collect(),
+        }
     }
 
     /// Whose work, written after `seen`, `edit` of `author` would hide: it puts
@@ -1197,10 +1223,7 @@ impl Stage {
         let at = self.stack.iter().position(|id| id == sublayer)?;
         let shown = |id: &&SublayerId| self.sublayers[*id].attr(&path, attr).is_some();
         let shown = self.stack[at + 1..].iter().find(shown)?;
-        let since = seen
-            .iter()
-            .find(|(id, _)| id == shown)
-            .map_or(0, |(_, l)| *l);
+        let since = seen.until(shown);
         let by = self.sublayers[shown].others_opinion(&path, attr, author, since)?;
         let attr = Some(attr.to_owned());
         Some(EditNote::Left { path, attr, by })
@@ -1364,7 +1387,7 @@ impl Stage {
         }
         for (sublayer, edit) in rest {
             if let Some(layer) = self.sublayers.get_mut(sublayer)
-                && let Ok(changes) = layer.uncovered(edit)
+                && let Ok(changes) = layer.turned_back(edit)
                 && !changes.is_empty()
             {
                 if !done.touched.contains(sublayer) {
@@ -1547,7 +1570,7 @@ impl Stage {
     /// is for a while later, by anybody who may edit. Several may do it at once.
     pub fn join_left_twins(&mut self) -> Option<StageEvent> {
         self.end_preview();
-        self.note_import();
+        self.note_write(None);
         let (mut changes, mut sublayers) = (Vec::new(), Vec::new());
         for id in self.layer_stack().to_vec() {
             let layer = self.sublayers.get_mut(&id).expect("in the stack");
@@ -1582,7 +1605,7 @@ impl Stage {
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let changes = layer.import_batch(blobs)?;
-        self.note_import();
+        self.note_write(None);
         Ok(self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,
@@ -1619,7 +1642,7 @@ impl Stage {
             .get_mut(sublayer)
             .ok_or_else(|| ModelError::UnknownSublayer(sublayer.clone()))?;
         let changes = layer.import(bytes)?;
-        self.note_import();
+        self.note_write(None);
         Ok(self.publish(StageEvent {
             origin: EventOrigin::Remote,
             author: None,
