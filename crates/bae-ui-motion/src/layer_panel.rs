@@ -479,10 +479,7 @@ impl Panel for LayerPanel {
         };
         crate::tracker::follow(cx);
         // Working in the panel brings its comp's Timeline to the front.
-        let pressed = ui.input(|i| {
-            let at = i.pointer.press_origin();
-            i.pointer.any_pressed() && at.is_some_and(|p| full.contains(p))
-        });
+        let pressed = ui.input(|i| i.pointer.any_pressed()) && ui.rect_contains_pointer(full);
         if pressed && session.lock().active_comp.as_ref() != Some(&info.path) {
             session.lock().open_comp(&info.path);
         }

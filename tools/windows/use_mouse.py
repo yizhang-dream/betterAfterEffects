@@ -592,6 +592,22 @@ def _(d):
     print("the layer's menu:", [n[1:] for n in names(before, d.panels.read()) if n[0] == "+"], flush=True)
 
 
+@case("timeline", "a line of the right button's menu that lies over the Project panel", "the layers have it", "project:guide",
+      select=picked("Blue") + "; " + picked("Green"))
+def _(d):
+    d.hand.click(d.layer("Blue"), "right")
+    at = d.middle("^Guide Layer$")
+    left, top, right, bottom = d.part(PROJECT)
+    assert left <= at[0] < right and top <= at[1] < bottom, f"the line is at {at}, not over the Project panel"
+    d.hand.click(at)
+
+
+@case("menu", "Layer ▸ Guide Layer after a click on the composition's tab", "the layer has it", "project:guide", select=picked("Blue"))
+def _(d):
+    d.hand.click(d.middle("^Composition MOUSE$", (321, 80, 1600, 125)))
+    d.menu("Layer", "Guide Layer")
+
+
 def closes(d, close):
     """Opens the layer's menu, lets `close` close it."""
     d.hand.click(d.layer("Blue"), "right")
@@ -824,7 +840,8 @@ OFTEN = {
     "a comp double-clicked", "a layer's bar dragged", "a layer's end dragged", "a layer dragged above another",
     "a keyframe dragged", "the end of the work area dragged from the end of the comp", "the time dragged in the ruler",
     "a stopwatch clicked", "an eye clicked", "Inverted clicked in a mask's row", "a value dragged", "a value clicked and typed over",
-    "a click beside a menu of the right button", "an effect dragged onto a layer in the timeline",
+    "a click beside a menu of the right button", "a line of the right button's menu that lies over the Project panel",
+    "an effect dragged onto a layer in the timeline",
     "a color swatch clicked, a color typed", "a layer dragged", "a text layer double-clicked and typed",
     "the wheel", "Space held and dragged", "the middle button dragged", "Layer ▸ New ▸ Null Object",
 }

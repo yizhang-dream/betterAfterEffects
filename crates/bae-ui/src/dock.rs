@@ -1577,15 +1577,15 @@ impl Dock {
         let p = ui.painter();
         p.rect_filled(rect, 0.0, color::PANEL);
 
-        let pressed_inside = ui.input(|i| {
-            i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
-        }) || crate::a11y::pressed_in(ui.ctx(), rect);
+        // Not what lies over the panel: a menu opened in the Timeline reaches up over the
+        // Project panel, and what is chosen in it is still for the Timeline.
+        let here = ui.rect_contains_pointer(rect);
+        let pressed_inside =
+            here && ui.input(|i| i.pointer.any_pressed()) || crate::a11y::pressed_in(ui, rect);
         // Where something is dropped is where one goes on.
-        let dropped = egui::DragAndDrop::has_any_payload(ui.ctx())
-            && ui.input(|i| {
-                i.pointer.any_released()
-                    && i.pointer.interact_pos().is_some_and(|p| rect.contains(p))
-            });
+        let dropped = here
+            && egui::DragAndDrop::has_any_payload(ui.ctx())
+            && ui.input(|i| i.pointer.any_released());
         if (pressed_inside || dropped) && self.focused != Some(frame.id) {
             self.actions.push(Action::Focus(frame.id));
         }
