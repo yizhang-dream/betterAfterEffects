@@ -6,11 +6,13 @@
 //! Here are those that change outlines. Lengths are points of the drawing, whatever was done to the
 //! object: Illustrator scales an effect only when it is asked to.
 
+use crate::NewEffect;
 use bae_model::effect::param_attr;
 use bae_model::{PrimPath, PrimType, Stage, Value};
 use bae_vector::kurbo::{Affine, BezPath, Join, Point, Rect, Shape as _, Vec2};
 use bae_vector::operators;
-use bae_vector::scene::{DrawItem, VectorScene};
+use bae_vector::scene::{DrawItem, StrokeDraw, VectorScene};
+use bae_vector::{Brush, StrokeStyle};
 
 /// The folder of an object's effects.
 pub const FOLDER: &str = "effects";
@@ -185,6 +187,13 @@ impl Set {
     }
 
     /// `None`: it is off, or nobody here knows it.
+    pub fn wanted(new: &NewEffect) -> Option<Self> {
+        let def = def(&new.effect).filter(|_| !new.off)?;
+        let of = |p: &Param| new.params.get(p.key).copied().unwrap_or(p.default);
+        Some(Set::new(def, def.params.iter().map(of).collect()))
+    }
+
+    /// `None`: it is off, or nobody here knows it.
     pub fn read(stage: &Stage, effect: &PrimPath) -> Option<Self> {
         let off = stage.prim(effect)?.value("enabled") == Some(&Value::Bool(false));
         Self::read_any(stage, effect).filter(|_| !off)
@@ -214,6 +223,35 @@ impl Set {
     fn on(&self, key: &str) -> bool {
         self.get(key) != 0.0
     }
+}
+
+/// The outlines there are of one after `effects`, the lowest first, and where what each is painted
+/// with went.
+pub fn shown(path: &BezPath, effects: &[Set]) -> Vec<(BezPath, Affine)> {
+    let item = DrawItem::Stroke(StrokeDraw {
+        path: path.clone(),
+        transform: Affine::IDENTITY,
+        style: StrokeStyle::default(),
+        brush: Brush::Solid([0.0, 0.0, 0.0, 1.0]),
+        opacity: 1.0,
+        outline: None,
+    });
+    let of = |item| match item {
+        DrawItem::Stroke(s) => Some((s.transform * s.path, s.transform)),
+        _ => None,
+    };
+    done(vec![item], effects)
+        .into_iter()
+        .filter_map(of)
+        .collect()
+}
+
+/// What an outline covers after `effects`.
+pub fn covered(path: &BezPath, effects: &[NewEffect]) -> Option<Rect> {
+    let all: Vec<Set> = effects.iter().filter_map(Set::wanted).collect();
+    let areas = shown(path, &all).into_iter();
+    let areas = areas.map(|(path, _)| path.bounding_box());
+    areas.reduce(|a, b| a.union(b))
 }
 
 /// All that are done to `art`, one after the other.

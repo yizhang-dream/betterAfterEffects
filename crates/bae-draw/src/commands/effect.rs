@@ -9,7 +9,7 @@ use super::*;
 use crate::effects::{self, Def, FOLDER, Kind};
 
 /// Numbers of an effect, by Illustrator's names for them (`radius`); a switch is 0 or 1.
-type Params = BTreeMap<String, f64>;
+pub type Params = BTreeMap<String, f64>;
 
 /// Writes `params` of the effect at `path`; what is the default is not written.
 fn write(
@@ -33,16 +33,46 @@ fn write(
     Ok(())
 }
 
+/// An effect that artwork gets.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, JsonSchema)]
+pub struct NewEffect {
+    /// Illustrator's name of it: `Adobe Round Corners`.
+    pub effect: String,
+    #[serde(default)]
+    pub params: Params,
+    /// Nothing is seen of it.
+    #[serde(default)]
+    pub off: bool,
+}
+
+/// After those `object` has.
+pub(super) fn add(
+    tx: &mut Transaction<'_>,
+    object: &PrimPath,
+    new: &NewEffect,
+) -> Result<PrimPath, CommandError> {
+    let def = effects::def(&new.effect);
+    let def = def.ok_or_else(|| fail(format!("there is no effect {}", new.effect)))?;
+    let folder = child(object, FOLDER)?;
+    ensure_folder(tx, &folder)?;
+    let path = child(&folder, &new_name("effect"))?;
+    create(tx, &path, PrimType::EFFECT, None)?;
+    set(tx, &path, "match_name", Value::String(def.name.to_owned()))?;
+    write(tx, &path, def, &new.params)?;
+    if new.off {
+        set(tx, &path, "enabled", Value::Bool(false))?;
+    }
+    Ok(path)
+}
+
 pub struct AddEffect;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct AddEffectParams {
     /// Objects, groups, layers: each gets one of its own.
     pub objects: Vec<PrimPath>,
-    /// Illustrator's name of it: `Adobe Round Corners`.
-    pub effect: String,
-    #[serde(default)]
-    pub params: Params,
+    #[serde(flatten)]
+    pub effect: NewEffect,
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -58,18 +88,10 @@ impl Command for AddEffect {
     const DESCRIPTION: &'static str = "Give objects of a drawing an effect that changes how they are seen and not what they are: round corners, pucker and bloat, zig zag, roughen, twist, offset path, transform with copies. It is done after those they have. Returns the effects.";
 
     fn run(&self, tx: &mut Transaction<'_>, p: Self::Params) -> Result<EffectOutput, CommandError> {
-        let def = effects::def(&p.effect);
-        let def = def.ok_or_else(|| fail(format!("there is no effect {}", p.effect)))?;
         let mut paths = Vec::with_capacity(p.objects.len());
         for object in &p.objects {
             require_art(tx.stage(), object)?;
-            let folder = child(object, FOLDER)?;
-            ensure_folder(tx, &folder)?;
-            let path = child(&folder, &new_name("effect"))?;
-            create(tx, &path, PrimType::EFFECT, None)?;
-            set(tx, &path, "match_name", Value::String(def.name.to_owned()))?;
-            write(tx, &path, def, &p.params)?;
-            paths.push(path);
+            paths.push(add(tx, object, &p.effect)?);
         }
         Ok(EffectOutput { paths })
     }

@@ -11,9 +11,10 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use bae_draw::effects::Set;
 use bae_draw::place::{self, Placed};
 use bae_draw::scene::Sources;
-use bae_draw::{look, query, shape};
+use bae_draw::{effects, look, query, shape};
 use bae_interop_ae::{IllustratorText, TextOnPath};
 use bae_model::making::{create, ensure_folder};
 use bae_model::outline::{Anchor, Contour};
@@ -63,6 +64,8 @@ pub enum LostKind {
     /// A group's own fills and strokes are not there.
     Look,
     Mask,
+    /// It has no effect any more: only paths can be written with one.
+    Effect,
     /// Artboards, units, bleed or resolution are as they were.
     Document,
 }
@@ -538,10 +541,23 @@ impl<'p> Save<'_, 'p> {
         };
         same_self(&a, &b, without)
             && self.same_swatches(&a, &b)
+            && self.same_effects(now, was)
             && inside.len() == before.len()
             && inside.iter().zip(&before).all(|(a, b)| {
                 number(self.stage, a) == number(&self.was.stage, b) && self.same(a, b)
             })
+    }
+
+    fn same_effects(&self, now: &PrimPath, was: &PrimPath) -> bool {
+        let all = (
+            effects::of(self.stage, now),
+            effects::of(&self.was.stage, was),
+        );
+        let same = |(now, was): (&PrimPath, &PrimPath)| {
+            let views = self.stage.prim(now).zip(self.was.stage.prim(was));
+            views.is_some_and(|(now, was)| same_self(&now, &was, &[]))
+        };
+        all.0.len() == all.1.len() && all.0.iter().zip(&all.1).all(same)
     }
 
     /// Whether the colors of the document that they are painted with are the same.
@@ -606,10 +622,13 @@ impl<'p> Save<'_, 'p> {
     /// Writes what was changed.
     fn anew(&mut self, art: &PrimPath, view: &PrimView<'_>, own: Option<&Own<'p>>, to: Affine) {
         let is = |t: &PrimType| view.is_a(t);
+        if !is(&PrimType::ART_PATH) && !effects::of(self.stage, art).is_empty() {
+            self.lose(LostKind::Effect, name(view));
+        }
         if is(&PrimType::ART_LAYER) {
             self.layer(art, view, own, to);
         } else if is(&PrimType::ART_PATH) {
-            self.path(view, own, to);
+            self.path(art, view, own, to);
         } else if is(&PrimType::ART_GROUP) && view.value("live:kind").is_none() {
             self.group(art, view, own, to);
         } else if is(&PrimType::ART_TEXT) && self.text(art, view, own, to) {
@@ -1160,7 +1179,16 @@ impl<'p> Save<'_, 'p> {
         self.hold(&want, &[0, 1]);
     }
 
-    fn path(&mut self, view: &PrimView<'_>, own: Option<&Own<'p>>, to: Affine) {
+    fn path(&mut self, art: &PrimPath, view: &PrimView<'_>, own: Option<&Own<'p>>, to: Affine) {
+        let mut done = Vec::new();
+        for effect in effects::of(self.stage, art) {
+            let off = self.stage.prim(&effect);
+            let off = off.and_then(|v| v.static_value("enabled")) == Some(Value::Bool(false));
+            match Set::read_any(self.stage, &effect) {
+                Some(set) => done.push((set, off)),
+                None => self.lose(LostKind::Effect, name(view)),
+            }
+        }
         let Some(outline) = shape::outline(view).filter(|o| !o.is_empty()) else {
             return;
         };
@@ -1183,6 +1211,7 @@ impl<'p> Save<'_, 'p> {
             there
                 && same_self(view, was, &["name", "visible", "locked"])
                 && self.same_swatches(view, was)
+                && self.same_effects(art, &own.path)
         });
         if let Some((own, _)) = same_look {
             let drawn = own.part.all.start..own.part.about.start;
@@ -1202,10 +1231,12 @@ impl<'p> Save<'_, 'p> {
                 [false, true].map(|stroke| items.iter().find(|i| i.stroke == stroke)),
                 whole(view),
             )),
+            false if !done.is_empty() => None,
             false => Item::plain(&items, whole(view)),
         };
         let Some((found, whole)) = plain else {
-            return self.styled(view, own, kept.as_ref(), &items, &contours, &drawn, to);
+            let about = (view, art, done.as_slice());
+            return self.styled(about, own, kept.as_ref(), &items, &contours, &drawn, to);
         };
         let (mut coat, want) = self.paint(view, kept.as_ref(), found, whole, &drawn, to);
         if guide || clips {
@@ -1264,7 +1295,7 @@ impl<'p> Save<'_, 'p> {
     #[allow(clippy::too_many_arguments)]
     fn styled(
         &mut self,
-        view: &PrimView<'_>,
+        (view, art, effects): (&PrimView<'_>, &PrimPath, &[(Set, bool)]),
         own: Option<&Own<'p>>,
         kept: Option<&Kept<'_>>,
         items: &[Item],
@@ -1276,56 +1307,85 @@ impl<'p> Save<'_, 'p> {
         self.line("0 Ae");
         self.line("u");
         let mut lines = Vec::with_capacity(items.len());
-        for item in items.iter().rev() {
-            let found = [false, true].map(|stroke| Some(item).filter(|i| i.stroke == stroke));
-            let seen = (item.opacity, item.blend);
-            let (coat, want) = self.paint(view, kept, found, seen, outline, to);
-            lines.push((item, want.of_look(item.stroke, self.cmyk, &coat)));
-            if !item.visible {
-                continue;
-            }
-            let Some(inside) = item.side else {
-                self.hold(&want, &slots);
-                self.outlines(contours, to, &coat, false, false);
-                continue;
+        // What it draws goes by its effects; copies are below it.
+        let seen: Vec<Set> = effects
+            .iter()
+            .filter(|(_, off)| !off)
+            .map(|(set, _)| set.clone())
+            .collect();
+        let mut shown = Vec::new();
+        if !seen.is_empty() {
+            let all = bae_draw::effects::shown(outline, &seen).into_iter();
+            shown.extend(all.map(|(path, by)| (Some(drawing::outline_of(&path)), path, by)));
+        }
+        if shown.is_empty() {
+            shown.push((None, outline.clone(), Affine::IDENTITY));
+        }
+        let last = shown.len() - 1;
+        for (n, (changed, outline, by)) in shown.iter().enumerate() {
+            let larger = by.determinant().abs().sqrt();
+            let own: Vec<&Contour> = changed.iter().flat_map(|o| &o.contours).collect();
+            let (contours, at) = match changed {
+                Some(_) => (own.as_slice(), Affine::IDENTITY),
+                None => (contours, to),
             };
-            // Twice as wide, and cut along the outline, or all around it.
-            let wide = stroke_style(view, &item.name).width * 2.0;
-            let mut twice = want.clone();
-            twice.line(&format!("{} w", number(wide)));
-            self.line("0 Ae");
-            self.line("q");
-            self.hold(&twice, &slots);
-            self.outlines(contours, to, &coat, false, false);
-            let far = outline.bounding_box().inflate(wide + 10.0, wide + 10.0);
-            let corners = [
-                [far.x0, far.y0],
-                [far.x1, far.y0],
-                [far.x1, far.y1],
-                [far.x0, far.y1],
-            ];
-            let around = Contour {
-                closed: true,
-                anchors: corners.map(Anchor::corner).to_vec(),
-            };
-            let mut rule = self.now.clone();
-            rule.line(if inside { "0 XR" } else { "1 XR" });
-            self.hold(&rule, &slots);
-            let compound = !inside || contours.len() > 1;
-            if compound {
-                self.line("*u");
+            for item in items.iter().rev() {
+                let found = [false, true].map(|stroke| Some(item).filter(|i| i.stroke == stroke));
+                let how = (item.opacity, item.blend);
+                let (coat, mut want) = self.paint(view, kept, found, how, outline, *by * to);
+                if n == last {
+                    lines.push((item, want.of_look(item.stroke, self.cmyk, &coat)));
+                }
+                if !item.visible {
+                    continue;
+                }
+                let mut wide = stroke_style(view, &item.name).width * larger;
+                if item.stroke && (larger - 1.0).abs() > 1e-9 {
+                    want.line(&format!("{} w", number(wide)));
+                }
+                let Some(inside) = item.side else {
+                    self.hold(&want, &slots);
+                    self.outlines(contours, at, &coat, false, false);
+                    continue;
+                };
+                // Twice as wide, and cut along the outline, or all around it.
+                wide *= 2.0;
+                let mut twice = want.clone();
+                twice.line(&format!("{} w", number(wide)));
+                self.line("0 Ae");
+                self.line("q");
+                self.hold(&twice, &slots);
+                self.outlines(contours, at, &coat, false, false);
+                let far = outline.bounding_box().inflate(wide + 10.0, wide + 10.0);
+                let corners = [
+                    [far.x0, far.y0],
+                    [far.x1, far.y0],
+                    [far.x1, far.y1],
+                    [far.x0, far.y1],
+                ];
+                let around = Contour {
+                    closed: true,
+                    anchors: corners.map(Anchor::corner).to_vec(),
+                };
+                let mut rule = self.now.clone();
+                rule.line(if inside { "0 XR" } else { "1 XR" });
+                self.hold(&rule, &slots);
+                let compound = !inside || contours.len() > 1;
+                if compound {
+                    self.line("*u");
+                }
+                for contour in contours {
+                    self.clip(contour, at);
+                }
+                if !inside {
+                    self.clip(&around, Affine::IDENTITY);
+                }
+                if compound {
+                    self.line("*U");
+                }
+                self.line("Q");
+                self.line("9 () XW");
             }
-            for contour in contours {
-                self.clip(contour, to);
-            }
-            if !inside {
-                self.clip(&around, Affine::IDENTITY);
-            }
-            if compound {
-                self.line("*U");
-            }
-            self.line("Q");
-            self.line("9 () XW");
         }
         self.line("U");
         self.seen(view, "6 () XW");
@@ -1348,7 +1408,10 @@ impl<'p> Save<'_, 'p> {
                 |attr: &str| same_value(view.static_value(attr), kept.was.static_value(attr));
             let mut names = view.attr_names();
             names.extend(kept.was.attr_names());
-            names.into_iter().filter(of_look).all(same) && self.same_swatches(view, &kept.was)
+            let own = own.is_some_and(|own| self.same_effects(art, &own.path));
+            names.into_iter().filter(of_look).all(same)
+                && self.same_swatches(view, &kept.was)
+                && own
         });
         let own = own.filter(|own| own.part.kind == PartKind::Styled && was.is_some());
         let called = own.and_then(|own| {
@@ -1364,7 +1427,7 @@ impl<'p> Save<'_, 'p> {
             }
             None => {
                 lines.reverse();
-                let look = appearance::look_of(&lines, whole(view));
+                let look = appearance::look_of(&lines, effects, whole(view));
                 let name = self.looks.name(look);
                 self.line(&format!("1 ({name}) XW"));
             }

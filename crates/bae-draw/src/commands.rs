@@ -41,6 +41,7 @@ pub use art::{ArtChanges, NewArt, NewKind, NewMask, TransformArtParams};
 pub use artboard::{ArtboardLayout, NewArtboard};
 pub use builder::faces;
 pub use drawing::{ColorMode, DrawingOutput};
+pub use effect::NewEffect;
 pub use look::NewItem;
 pub use order::{To, in_order};
 pub use paste::{Copied, copied};

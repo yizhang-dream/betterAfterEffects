@@ -25,7 +25,7 @@ pub mod tones;
 pub mod units;
 
 pub use commands::{
-    ColorMode, DrawModule, DrawingOutput, NewArt, NewArtboard, NewKind, NewMask, build,
+    ColorMode, DrawModule, DrawingOutput, NewArt, NewArtboard, NewEffect, NewKind, NewMask, build,
     register_commands,
 };
 

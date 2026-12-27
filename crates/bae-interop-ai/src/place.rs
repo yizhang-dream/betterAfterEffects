@@ -185,6 +185,7 @@ impl Command for PlaceArt {
                 name: None,
                 set: set.into_iter().collect(),
                 mask: None,
+                effects: Vec::new(),
             });
         }
         Ok(PlacedOutput {

@@ -652,6 +652,11 @@ impl Shown {
                     text += &format!(" {item}: {name:?} at {at}");
                 }
             }
+            for effect in bae_draw::effects::of(&all.0, art) {
+                let set = bae_draw::effects::Set::read_any(&all.0, &effect).unwrap();
+                let on = all.value(&effect, "enabled") != Some(Value::Bool(false));
+                text += &format!(" [{} {on} {:?}]", set.name, set.values);
+            }
             if let Some(outline) = shape::outline(&view) {
                 let to = place::in_drawing(&all.0, art);
                 let at = |p: [f64; 2]| {
@@ -1877,4 +1882,93 @@ fn a_color_after_a_gradient_is_said_again() {
             assert!((is - was).abs() < 0.03, "{mode} {list:?}");
         }
     }
+}
+
+/// Effects are of the look in the file, what is drawn is what they make of the path; opened again
+/// the path is what it was. What nobody here knows, or does by chance, stays as it is.
+#[test]
+fn effects_are_read_and_saved() {
+    let names = [
+        "round", "pucker", "zig", "twist", "offset", "turned", "two", "off",
+    ];
+    let square = |i: usize| rectangle([i as f64 * 160.0, 0.0, 100.0, 60.0], "f", names[i]);
+    let art: String = (0..names.len()).map(square).collect();
+    let file = file(&[layer("Art", USUAL, &art)]);
+    let mut shown = Shown::new(open_drawing(file.as_bytes()).unwrap());
+    let mut add = |name: &str, effect: &str, params: Json, off: bool| {
+        let params = json!({"objects": [shown.named(name)], "effect": effect, "params": params,
+            "off": off});
+        shown.run("art.add_effect", params);
+    };
+    add(
+        "round",
+        "Adobe Round Corners",
+        json!({"radius": 12.0}),
+        false,
+    );
+    add(
+        "pucker",
+        "Adobe Punk and Bloat",
+        json!({"d_factor": -30.0}),
+        false,
+    );
+    let zig = json!({"amount": 5.0, "ridges": 3.0, "roundness": 1.0, "absoluteness": 1.0});
+    add("zig", "Adobe Zigzag", zig, false);
+    add("twist", "Adobe Twirl", json!({"angle": 40.0}), false);
+    let offset = json!({"ofst": 8.0, "jntp": 0.0, "mlim": 4.0});
+    add("offset", "Adobe Offset Path", offset, false);
+    let turned = json!({"scaleH_Percent": 80.0, "scaleV_Percent": 80.0, "moveH_Pts": 10.0,
+        "moveV_Pts": 20.0, "rotate_Degrees": 15.0, "numCopies": 2.0});
+    add("turned", "Adobe Transform", turned, false);
+    add("two", "Adobe Round Corners", json!({"radius": 20.0}), false);
+    add(
+        "two",
+        "Adobe Punk and Bloat",
+        json!({"d_factor": 20.0}),
+        false,
+    );
+    add("off", "Adobe Round Corners", json!({"radius": 5.0}), true);
+    let stroke = json!({"objects": [shown.named("turned"), shown.named("two")], "set": {
+        "stroke:kind": {"type": "enum", "value": "color"},
+        "stroke:width": {"type": "float", "value": 4.0},
+    }});
+    shown.run("art.set_look", stroke);
+    for_illustrator(&shown, "effects.ai");
+
+    let (again, lost) = shown.again(&file);
+    assert!(lost.is_empty(), "{lost:?}");
+    assert_eq!(again.told(), shown.told());
+    // Saved once more without a change it is the same to the byte.
+    let saved = save_drawing(&shown.0, &shown.1, &NoSources, Some(file.as_bytes())).unwrap();
+    let opened = Shown::new(open_drawing(&saved.data).unwrap());
+    let same = save_drawing(&opened.0, &opened.1, &NoSources, Some(&saved.data)).unwrap();
+    assert!(same.data == saved.data);
+    // Other numbers, and none any more.
+    let mut opened = opened;
+    let effect = |shown: &Shown, name: &str| {
+        let all = bae_draw::effects::of(&shown.0, &shown.named(name));
+        all.first().cloned().unwrap()
+    };
+    let set = json!({"effects": [effect(&opened, "round")], "params": {"radius": 3.0}});
+    opened.run("art.set_effect", set);
+    let gone = json!({"effects": [effect(&opened, "zig")]});
+    opened.run("art.remove_effects", gone);
+    let text = String::from_utf8_lossy(&saved.data).into_owned();
+    let (again, lost) = opened.again(&text);
+    assert!(lost.is_empty(), "{lost:?}");
+    assert_eq!(again.told(), opened.told());
+    // One that BAI does not have is kept with what it draws, and written as it was.
+    let other = text.replace("(Adobe Twirl) 1 0 /Filter", "(Adobe Scribble) 1 0 /Filter");
+    let shown = Shown::new(open_drawing(other.as_bytes()).unwrap());
+    let kind = shown.of("twist", "live:kind");
+    assert_eq!(kind, enumerated("unknown"));
+    let saved = save_drawing(&shown.0, &shown.1, &NoSources, Some(other.as_bytes())).unwrap();
+    assert!(saved.data == other.as_bytes());
+    // Of a group it cannot be written yet, and that is said.
+    let mut shown = shown;
+    let group = shown.run("art.group", json!({"objects": [shown.named("off")]}));
+    let round = json!({"objects": [group["path"]], "effect": "Adobe Round Corners"});
+    shown.run("art.add_effect", round);
+    let (_, lost) = shown.again(&other);
+    assert_eq!(lost, [LostKind::Effect]);
 }

@@ -10,10 +10,12 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use bae_draw::{ColorMode, DrawingOutput, NewArt, NewArtboard, NewKind, NewMask, build, place};
+use bae_draw::{
+    ColorMode, DrawingOutput, NewArt, NewArtboard, NewEffect, NewKind, NewMask, build, place,
+};
 use bae_model::outline::{Anchor, Contour, Outline};
 use bae_model::{CommandError, PrimPath, TextDocument, Transaction, Value};
-use bae_vector::kurbo::{Affine, Point, Shape as _, Vec2};
+use bae_vector::kurbo::{Affine, Point, Rect, Shape as _, Vec2};
 use bae_vector::{BlendMode, Gradient, GradientKind, LineCap, LineJoin};
 
 use super::look::{self, Ink, Look, Ramp, Setup};
@@ -490,6 +492,7 @@ impl<'d> Reader<'d> {
             name: name.or_else(|| Some("Layer".into())),
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -535,6 +538,7 @@ impl<'d> Reader<'d> {
             name: self.name(part),
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -571,6 +575,7 @@ impl<'d> Reader<'d> {
             name,
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -795,6 +800,7 @@ impl<'d> Reader<'d> {
             name,
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -856,6 +862,7 @@ impl<'d> Reader<'d> {
             name,
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -898,6 +905,7 @@ impl<'d> Reader<'d> {
             name,
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -1061,6 +1069,7 @@ impl<'d> Reader<'d> {
             name,
             set,
             mask: None,
+            effects: Vec::new(),
         })
     }
 
@@ -1076,7 +1085,11 @@ impl<'d> Reader<'d> {
         let styles = self.styles.take();
         let styles = styles.unwrap_or_else(|| Rc::new(Styles::of(&self.head, &self.setup)));
         self.styles = Some(styles.clone());
-        let (items, opacity, blend) = styles.painted(&named)?;
+        let look = styles.painted(&named)?;
+        let (items, (opacity, blend), effects) = (look.items, look.whole, look.effects);
+        if !effects.is_empty() && !covers_as(outline, &effects, drawn) {
+            return None;
+        }
         // Those of what it draws, topmost first.
         fn placed<'n>(all: &'n [NewArt], base: &str, out: &mut Vec<&'n BTreeMap<String, Value>>) {
             for one in all {
@@ -1091,6 +1104,7 @@ impl<'d> Reader<'d> {
         }
         let middle = place::bez_path(outline).bounding_box().center();
         let mut art = own.clone();
+        art.effects = effects;
         let mut order: Vec<String> = Vec::new();
         for (stroke, base) in [(true, "stroke"), (false, "fill")] {
             let op = if stroke { "s" } else { "f" };
@@ -1188,6 +1202,7 @@ impl<'d> Reader<'d> {
             name,
             set,
             mask: None,
+            effects: Vec::new(),
         }
     }
 
@@ -1204,6 +1219,7 @@ impl<'d> Reader<'d> {
                 name: None,
                 set,
                 mask: None,
+                effects: _,
             },
         ] = objects.as_mut_slice()
             && set.is_empty()
@@ -1269,6 +1285,26 @@ fn moved(art: &mut NewArt, by: Vec2) {
     *at = [at[0] + by.x, at[1] + by.y];
 }
 
+/// Whether `outline` with these effects covers what Illustrator drew for it: else they do something
+/// else there than here (by chance, or with settings of another version).
+fn covers_as(outline: &Outline, effects: &[NewEffect], drawn: &[NewArt]) -> bool {
+    fn all(art: &[NewArt]) -> Option<Rect> {
+        let one = |one: &NewArt| match &one.kind {
+            NewKind::Path { outline } => Some(place::bez_path(outline).bounding_box()),
+            NewKind::Group { objects } => all(objects),
+            _ => None,
+        };
+        art.iter().filter_map(one).reduce(|a, b| a.union(b))
+    }
+    let now = bae_draw::effects::covered(&place::bez_path(outline), effects);
+    let Some((now, was)) = now.zip(all(drawn)) else {
+        return false;
+    };
+    let near = 0.3 + 0.004 * was.width().max(was.height());
+    let off = |a: f64, b: f64| (a - b).abs() < near;
+    off(now.x0, was.x0) && off(now.y0, was.y0) && off(now.x1, was.x1) && off(now.y1, was.y1)
+}
+
 /// A dot that is not painted.
 fn empty() -> NewArt {
     let dot = Contour {
@@ -1282,6 +1318,7 @@ fn empty() -> NewArt {
         name: None,
         set: BTreeMap::new(),
         mask: None,
+        effects: Vec::new(),
     }
 }
 
@@ -1505,7 +1542,7 @@ fn end(contour: &mut Contour, closed: bool) {
     }
 }
 
-fn outline_of(path: &bae_vector::kurbo::BezPath) -> Outline {
+pub(super) fn outline_of(path: &bae_vector::kurbo::BezPath) -> Outline {
     use bae_vector::kurbo::PathEl;
     let mut contours: Vec<Contour> = Vec::new();
     for el in path.elements() {

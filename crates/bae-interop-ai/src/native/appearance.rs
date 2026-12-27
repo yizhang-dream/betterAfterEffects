@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use bae_draw::effects::{self, Kind, Set};
 use bae_draw::look;
 use bae_model::{PrimView, Value};
 
@@ -106,8 +107,56 @@ fn seen((opacity, blend): (f64, usize)) -> String {
     filter("Blend Style Filter", &inside)
 }
 
+/// An effect as a look has it.
+fn effect_of(set: &Set, off: bool) -> String {
+    let file = match set.name {
+        effects::ROUND_CORNERS => "Round.aip",
+        effects::OFFSET_PATH => "OffsetPath.aip",
+        effects::TRANSFORM => "Transform.aip",
+        _ => "Adobe Illustrator.app",
+    };
+    let mut lines = String::new();
+    let mut say = |key: &str, kind: Kind, value: f64| {
+        let kind = match kind {
+            Kind::Real => "Real",
+            Kind::Int => "Int",
+            Kind::Flag => "Bool",
+        };
+        let _ = write!(lines, "{} /{kind} ({key}) ,\r", number(value));
+    };
+    let kinds = effects::def(set.name).map_or(&[][..], |def| def.params);
+    for ((key, value), param) in set.params().zip(kinds) {
+        say(key, param.kind, value);
+        // (Illustrator goes by the second of the two.)
+        match key {
+            "scaleH_Percent" => say("scaleH_Factor", Kind::Real, value / 100.0),
+            "scaleV_Percent" => say("scaleV_Factor", Kind::Real, value / 100.0),
+            "rotate_Degrees" => say("rotate_Radians", Kind::Real, value.to_radians()),
+            "size" => say("asiz", Kind::Real, value),
+            "detail" => say("dtal", Kind::Real, value),
+            _ => {}
+        }
+    }
+    match set.name {
+        effects::TRANSFORM => say("randomize", Kind::Flag, 0.0),
+        effects::ZIG_ZAG => say("relAmount", Kind::Flag, 0.0),
+        _ => {}
+    }
+    format!(
+        "/BasicFilter :\r({}) 1 0 /Filter ,\r{} /Visible ,\r({file}) /PluginFileName ,\r\
+         /Dictionary : /NotRecorded ,\r{lines}; /Dict ;\r /Part ,\r",
+        set.name,
+        u8::from(!off)
+    )
+}
+
 /// The look with these `items`, topmost first; of each the lines that say how it is painted.
-pub(super) fn look_of(items: &[(&Item, Vec<String>)], whole: (f64, usize)) -> String {
+/// `effects`: and whether each is off.
+pub(super) fn look_of(
+    items: &[(&Item, Vec<String>)],
+    effects: &[(Set, bool)],
+    whole: (f64, usize),
+) -> String {
     let conduit = "/BasicFilter :\r(Conduit Filter) 0 0 /Filter ,\r1 /Visible ,\r;\r /Part ,\r";
     let mut out = String::from(
         "/ActiveStyle :\r/CompoundFilter :\r(Chain Style Filter) 0 0 /Filter ,\r1 /Visible ,\r\
@@ -166,9 +215,13 @@ pub(super) fn look_of(items: &[(&Item, Vec<String>)], whole: (f64, usize)) -> St
     if inner.is_none() {
         out += conduit;
     }
+    let effects: String = effects
+        .iter()
+        .map(|(set, off)| effect_of(set, *off))
+        .collect();
     let _ = write!(
         out,
-        ";\r /Part ,\r{};\r\r/Execution ;\r /Def ;\r",
+        ";\r /Part ,\r{effects}{};\r\r/Execution ;\r /Def ;\r",
         seen(whole)
     );
     out
