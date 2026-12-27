@@ -53,6 +53,7 @@ mod found;
 mod legacy;
 mod liquify;
 pub(crate) mod lumetri;
+mod open_comps;
 mod paint;
 mod pard;
 mod path_names;
@@ -73,6 +74,7 @@ pub use ffx::{
 pub use font_records::{FontRecord, FontRecords, plainly_named_texts, with_font_records};
 pub use found::FoundFootage;
 pub use lumetri::place_luts;
+pub use open_comps::{OpenComps, comp_in_file, open_comps, with_open_comps};
 pub use pard::is_pseudo;
 pub use update::{mended, patch, save_aep};
 pub use verify::{Missing, ReadBack, missing};

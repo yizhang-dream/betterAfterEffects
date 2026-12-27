@@ -857,6 +857,7 @@ dependencies = [
  "bae-text",
  "flate2",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",
