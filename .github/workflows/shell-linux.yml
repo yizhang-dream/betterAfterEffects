@@ -1,0 +1,36 @@
+name: shell linux
+on:
+  push:
+    branches: ['tmp/linux-*']
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  BAE_GPU_VALIDATION: '0'
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libasound2-dev libfontconfig1-dev pkg-config
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: shell-linux, cache-all-crates: true }
+      - if: ${{ !cancelled() && steps.compiles.outcome != 'failure' }}
+        run: |
+          cargo xtask schemas && wc -lc crates/bae-model/command-schemas.txt && gzip -9c crates/bae-model/command-schemas.txt | wc -c && echo BEGIN64 && gzip -9c crates/bae-model/command-schemas.txt | base64 -w 200 && echo END64
+      - if: ${{ !cancelled() && steps.compiles.outcome != 'failure' }}
+        run: |
+          cargo test -p bae-agent
+      - if: ${{ !cancelled() && steps.compiles.outcome != 'failure' }}
+        run: |
+          cargo test -p bae-model schema
+      - if: ${{ !cancelled() && steps.compiles.outcome != 'failure' }}
+        run: |
+          cargo clippy -p bae-model -p bae-agent -p xtask --all-targets -- -D warnings
