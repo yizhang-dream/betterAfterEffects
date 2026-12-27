@@ -1,0 +1,30 @@
+name: tmp slow mac
+on: { push: { branches: ['tmp/slow-mac-m2'] } }
+permissions: { contents: write }
+concurrency: { group: 'tmp/slow-mac-m2', cancel-in-progress: true }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, RUST_BACKTRACE: 1, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16, CARGO_PROFILE_RELEASE_DEBUG: line-tables-only, CARGO_PROFILE_RELEASE_STRIP: 'false' }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-mac, cache-on-failure: true }
+      - name: build
+        run: |
+          mkdir -p $HOME/r out; set -o pipefail
+          cargo build --locked --release -p bae -p bae-aex-runner 2>&1 | grep -vE "^ *(Compiling|Downloaded|Downloading) " | tail -60 | tee $HOME/r/log.txt
+          cp target/release/bae target/release/bae-aex-runner out/ && (cp -R target/release/bae.dSYM out/ || true) && tar czf bae-mac.tgz -C out .
+      - uses: actions/upload-artifact@v4
+        with: { name: bae-mac, path: bae-mac.tgz, retention-days: 2 }
+      - name: run
+        if: always()
+        run: |
+          set +e +o pipefail
+          echo DONE >> $HOME/r/log.txt; tail -60 $HOME/r/log.txt
+      - name: result
+        if: always()
+        run: |
+          cd $HOME/r && git init -q && git config user.email r@example.invalid && git config user.name result && git add . && git commit -qm result && git push -q -f https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git HEAD:refs/heads/tmp/result-slow-m2
