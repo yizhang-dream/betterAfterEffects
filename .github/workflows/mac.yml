@@ -1,0 +1,17 @@
+name: tmp slow mac
+on: { push: { branches: ['tmp/slow-mac-*'] } }
+permissions: { contents: read }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0, CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16, CARGO_PROFILE_RELEASE_DEBUG: line-tables-only, CARGO_PROFILE_RELEASE_STRIP: 'false', CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_DEBUG: 'false' }
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2.9.3
+        with: { shared-key: tmp-slow-mac, cache-on-failure: true }
+      - run: 'set -o pipefail; cargo build --locked --release -p bae -p bae-aex-runner 2>&1 | tail -30'
+      - run: 'mkdir out && cp target/release/bae target/release/bae-aex-runner out/ && (cp -R target/release/bae.dSYM out/ || true) && tar czf bae-mac.tgz -C out .'
+      - uses: actions/upload-artifact@v4
+        with: { name: bae-mac, path: bae-mac.tgz, retention-days: 2 }
