@@ -20,6 +20,8 @@ mod aex_dialog;
 pub(crate) mod builtin_scripts;
 #[cfg(any(target_os = "macos", windows))]
 mod caps_lock;
+mod cep_cut;
+#[cfg(any(target_os = "macos", windows))]
 mod cep_views;
 mod dialogs;
 mod floating;
