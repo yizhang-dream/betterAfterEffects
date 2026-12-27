@@ -157,6 +157,7 @@ impl DialogSide for Dialogs {
     fn has(&self, window: &Window, control: &Part) -> bool {
         !documents::is_missing(window.id, control.id)
             && !swatches::is_missing(window.id, control.id)
+            && !crate::effects::is_missing(window.id, control.id)
     }
 
     fn opens(&self, cx: &PanelContext<'_>, window: &Window, values: &mut Values) {
@@ -164,6 +165,7 @@ impl DialogSide for Dialogs {
         swatches::opens(cx, window, values);
         crate::export::opens(cx, window, values);
         crate::tidy::opens(cx, window, values);
+        crate::effects::opens(cx, window, values);
     }
 
     fn own(
@@ -209,6 +211,9 @@ impl DialogSide for Dialogs {
         }
         let selection = state.asked_about.clone();
         drop(state);
+        if command == crate::effects::COMMAND {
+            return crate::effects::runs(cx, window.id, &values, &selection);
+        }
         if let Some(mut does) = crate::tidy::runs(cx, command, &values) {
             if does.params.get("drawing").is_none() {
                 does.params["objects"] = json!(selection);
@@ -243,6 +248,7 @@ impl DialogSide for Dialogs {
             state::of(cx.resources).lock().did(&does.params);
         }
         crate::tidy::ran(cx, does);
+        crate::effects::ran(cx, does);
         if does.id == "art.create" {
             let state = state::of(cx.resources);
             crate::canvas::shapes::select_new(cx, &mut state.lock(), &does.params);
@@ -339,9 +345,10 @@ pub fn register(app: &mut AppBuilder) {
             Some(on) => item.checked_when(move |cx| on(&state::of(cx.resources).lock())),
             None => item,
         };
-        // (No effect can be applied yet: its dialog would be one to look at.)
-        let effect = id.starts_with("draw.fx_") || id.starts_with("draw.ps_");
-        if effect && !known.contains("art.add_effect") {
+        // (An effect nobody made: its dialog would be one to look at.)
+        let of_menu = ["draw.fx_", "draw.warp_", "draw.ps_"];
+        let effect = of_menu.iter().any(|of| id.starts_with(of));
+        if effect && !(known.contains(crate::effects::COMMAND) && crate::effects::works(id)) {
             let mut item = item;
             item.action = format!("{id}.not_yet");
             return item;
@@ -357,6 +364,15 @@ pub fn register(app: &mut AppBuilder) {
             false => item,
         };
         if id == crate::export::EXPORT_SELECTION {
+            return item.and_when(|cx| crate::objects::has_selection(cx.stage, cx.resources));
+        }
+        if crate::effects::ACTIONS.contains(&id) {
+            return item.and_when(|cx| {
+                let last = state::of(cx.resources).lock().last_effect.is_some();
+                last && crate::objects::has_selection(cx.stage, cx.resources)
+            });
+        }
+        if effect {
             return item.and_when(|cx| crate::objects::has_selection(cx.stage, cx.resources));
         }
         let needs = crate::objects::all_items().any(|i| i.id == id && i.needs);

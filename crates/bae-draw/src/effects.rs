@@ -169,13 +169,31 @@ pub struct Set {
 }
 
 impl Set {
+    /// `values` in the order of `def`'s parameters.
+    pub fn new(def: &Def, values: Vec<f64>) -> Self {
+        Set {
+            name: def.name,
+            params: def.params,
+            values,
+        }
+    }
+
+    /// Its parameters by Illustrator's names.
+    pub fn params(&self) -> impl Iterator<Item = (&'static str, f64)> {
+        let values = self.values.iter().copied();
+        self.params.iter().map(|p| p.key).zip(values)
+    }
+
     /// `None`: it is off, or nobody here knows it.
     pub fn read(stage: &Stage, effect: &PrimPath) -> Option<Self> {
+        let off = stage.prim(effect)?.value("enabled") == Some(&Value::Bool(false));
+        Self::read_any(stage, effect).filter(|_| !off)
+    }
+
+    /// Also one that is off.
+    pub fn read_any(stage: &Stage, effect: &PrimPath) -> Option<Self> {
         let view = stage.prim(effect)?;
         let def = def(view.value("match_name")?.as_str()?)?;
-        if view.value("enabled") == Some(&Value::Bool(false)) {
-            return None;
-        }
         let of = |param: &Param| match view.value(&param_attr(param.id)) {
             Some(Value::Bool(on)) => f64::from(u8::from(*on)),
             Some(value) => value.as_f64().unwrap_or(param.default),
