@@ -1,3 +1,5 @@
+use egui_kittest::kittest::Queryable as _;
+
 use super::*;
 
 #[test]
