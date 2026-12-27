@@ -5,6 +5,7 @@
 #   late-sound.mkv, late-picture.mkv  the same for the optional decoder
 #   fragmented.mp4        both together, in fragments, without edit lists
 # In the time of the movie the tone begins at 1.0 s in each.
+#   no-length.mp3         3 s of silence and 3 of noise, a varying bit rate, no length written
 set -e
 cd "$(dirname "$0")"
 picture=(-f lavfi -i "testsrc2=s=64x36:r=25:d=1.6")
@@ -14,3 +15,4 @@ ffmpeg -v error -y "${picture[@]}" -itsoffset 0.5 -f lavfi -i "$(tone 0.5 1.1)" 
 ffmpeg -v error -y -itsoffset 0.5 "${picture[@]}" -f lavfi -i "$(tone 1 2.1)" "${coded[@]}" -fps_mode passthrough late-picture.mp4
 for late in sound picture; do ffmpeg -v error -y -i late-$late.mp4 -c copy -fflags +bitexact late-$late.mkv; done
 ffmpeg -v error -y "${picture[@]}" -f lavfi -i "$(tone 1 1.6)" "${coded[@]}" -bf 0 -movflags frag_keyframe+empty_moov+default_base_moof fragmented.mp4
+ffmpeg -v error -y -f lavfi -i "aevalsrc='if(gte(t,3),0.4*(random(0)-0.5),0)':s=16000:d=6" -c:a libmp3lame -q:a 7 -write_xing 0 -id3v2_version 0 no-length.mp3

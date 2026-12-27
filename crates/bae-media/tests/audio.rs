@@ -504,6 +504,24 @@ fn sound_begins_where_the_movie_has_it() {
     tone_begins("fragmented.mp4", 1.0, None);
 }
 
+/// An MP3 file with a varying bit rate that does not say its length: 3 s of silence, 3 of noise.
+#[test]
+fn an_mp3_without_a_length_is_counted() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let path = fixtures.join("no-length.mp3");
+    let mut source = FileAudio::open(&path).unwrap();
+    let info = source.info().clone();
+    let length = info.frame_count.unwrap() as f64 / f64::from(info.sample_rate);
+    assert!((6.0..6.2).contains(&length), "{length} s");
+    assert_eq!(audio::probe(&path)[0], info);
+    // The end is there.
+    let late = source
+        .read(u64::from(info.sample_rate) * 11 / 2, 2000)
+        .unwrap();
+    assert_eq!(late.frames(), 2000);
+    assert!(late.samples.iter().any(|v| v.abs() > 0.05));
+}
+
 /// The same with the optional decoder.
 #[test]
 #[ignore = "needs the optional decoder in a private BAE_HOME"]

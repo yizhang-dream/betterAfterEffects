@@ -9,6 +9,10 @@
 //! (8 k … 192 kHz, 44.1 k family included), so sample positions convert to
 //! [`Time`] exactly.
 
+use std::collections::BTreeMap;
+
+use parking_lot::Mutex;
+
 use crate::meta::AudioInfo;
 use crate::source::MediaError;
 use crate::time::Time;
@@ -170,6 +174,7 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
         })
         .enumerate()
         .map(|(i, mut info)| {
+            info.frame_count = counted(path, &info).or(info.frame_count);
             // The gapless trim is read for the first audio track only.
             if i == 0
                 && let Some(trim) = mp4_trim(path, info.sample_rate)
@@ -179,6 +184,50 @@ pub fn probe(path: &std::path::Path) -> Vec<AudioInfo> {
             info
         })
         .collect()
+}
+
+/// The sample frames of an MP3 file that does not say how long it is. The demuxer guesses
+/// from its first packets then, which is far off when the bit rate varies. Counted once for
+/// each file.
+fn counted(path: &std::path::Path, info: &AudioInfo) -> Option<u64> {
+    static KNOWN: Mutex<BTreeMap<u64, u64>> = Mutex::new(BTreeMap::new());
+    if info.codec != "mp3" || says_its_length(path)? {
+        return None;
+    }
+    let id = crate::source_id_for(path);
+    if let Some(&known) = KNOWN.lock().get(&id) {
+        return Some(known);
+    }
+    let mut format = open_format(path).ok()?;
+    let time_base = format.tracks().first()?.time_base;
+    let mut length = 0;
+    while let Ok(Some(packet)) = format.next_packet() {
+        length += packet.dur.get() as i64;
+    }
+    let length = frames_from_ts(length, time_base, info.sample_rate) as u64;
+    (length > 0).then(|| *KNOWN.lock().entry(id).or_insert(length))
+}
+
+/// Whether the first frame of an MP3 file is one that has the length (Xing, Info, VBRI).
+fn says_its_length(path: &std::path::Path) -> Option<bool> {
+    use std::io::{Read as _, Seek as _, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut tag = [0_u8; 10];
+    file.read_exact(&mut tag).ok()?;
+    let tagged = tag.starts_with(b"ID3");
+    let size = tag[6..]
+        .iter()
+        .fold(0, |n, b| (n << 7) | u64::from(b & 0x7f));
+    file.seek(SeekFrom::Start(if tagged { 10 + size } else { 0 }))
+        .ok()?;
+    let mut first = Vec::new();
+    file.take(256).read_to_end(&mut first).ok()?;
+    let names = [b"Xing", b"Info", b"VBRI"];
+    Some(
+        first
+            .windows(4)
+            .any(|w| names.iter().any(|name| w == *name)),
+    )
 }
 
 /// Encoder delay / padding of MP4-family files (symphonia does not apply it).
@@ -398,6 +447,7 @@ impl NativeAudio {
             .map_err(|e| MediaError::decode(path, e))?;
         let (track_id, time_base) = (track.id, track.time_base);
         let mut info = info;
+        info.frame_count = counted(path, &info).or(info.frame_count);
         let trim = mp4_trim(path, info.sample_rate).unwrap_or_default();
         info.frame_count = trim.frames(info.frame_count);
         Ok(NativeAudio {
