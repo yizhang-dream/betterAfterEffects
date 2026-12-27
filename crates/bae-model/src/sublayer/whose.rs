@@ -349,6 +349,18 @@ impl<'l> Reader<'l> {
         self.commit(write)?.by.clone()
     }
 
+    /// [`Self::theirs`] of what was written after `since`. (What was there before
+    /// and was put back since is from before.)
+    fn theirs_since(
+        &mut self,
+        write: Option<Write>,
+        me: &AuthorId,
+        since: Lamport,
+    ) -> Option<Option<AuthorId>> {
+        let write = self.whose(write.filter(|w| w.lamport > since))?;
+        self.theirs(Some(write).filter(|w| w.lamport > since), me)
+    }
+
     /// Whether `write` is somebody's who is not `me`, and whose. What BAE notes
     /// by itself is nobody's.
     pub fn theirs(&mut self, write: Option<Write>, me: &AuthorId) -> Option<Option<AuthorId>> {
@@ -445,7 +457,7 @@ impl Sublayer {
         let writes = self.writes_of(&Op::SetAttr { path, attr, spec });
         let mut reader = Reader::new(self);
         let mut new = writes.into_iter().filter_map(|(_, write)| write);
-        new.find_map(|write| reader.theirs(Some(write).filter(|w| w.lamport > since), me))
+        new.find_map(|write| reader.theirs_since(Some(write), me, since))
     }
 
     /// [`Self::latest`] of a sublayer whose steps are all told ([`Self::commit`]).
@@ -537,8 +549,8 @@ impl Sublayer {
             };
             let made = node.spec.specifier == Specifier::Def;
             let place = self.last_move(id);
-            let place = place.filter(|write| made && write.lamport > since);
-            if let Some(by) = reader.theirs(place, me) {
+            let place = place.filter(|_| made);
+            if let Some(by) = reader.theirs_since(place, me, since) {
                 return Some(by);
             }
             let Ok(meta) = self.tree.get_meta(id) else {
@@ -550,7 +562,8 @@ impl Sublayer {
                     let counts = write.lamport > since
                         && *key != *skip
                         && (removals || map.get(&key).is_some());
-                    counts.then(|| reader.theirs(Some(write), me)).flatten()
+                    let theirs = || reader.theirs_since(Some(write), me, since);
+                    counts.then(theirs).flatten()
                 })
             };
             if made && let Some(by) = theirs(&meta, K_ATTRS) {
@@ -613,8 +626,7 @@ impl Sublayer {
                     return;
                 };
                 let write = self.last_write(*id, attr, part);
-                let write = write.filter(|w| w.lamport > since);
-                let Some(by) = reader.theirs(write, me) else {
+                let Some(by) = reader.theirs_since(write, me, since) else {
                     return;
                 };
                 let write = reader.whose(write);
