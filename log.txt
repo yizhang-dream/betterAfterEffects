@@ -1,0 +1,237 @@
+### cargo test --locked -p bae-anim --test puppet
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 45s
+     Running tests/puppet.rs (target/debug/build/bae-anim/5ea176247ebd8594/out/puppet-5ea176247ebd8594)
+
+running 8 tests
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+### EXIT 0
+### cargo test --locked -p bae-effects --lib puppet
+warning: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `bae-platform` (lib) generated 1 warning
+error[E0425]: cannot find type `RenderEffect` in this scope
+   --> crates/bae-effects/src/effects/puppet.rs:977:46
+    |
+977 |     fn instance(name: &str, pins: &[Pin]) -> RenderEffect {
+    |                                              ^^^^^^^^^^^^ not found in this scope
+
+error[E0422]: cannot find struct, variant or union type `RenderEffect` in this scope
+   --> crates/bae-effects/src/effects/puppet.rs:978:9
+    |
+978 |         RenderEffect {
+    |         ^^^^^^^^^^^^ not found in this scope
+
+error[E0425]: cannot find type `RenderEffect` in this scope
+   --> crates/bae-effects/src/effects/puppet.rs:994:40
+    |
+994 |     fn layer_of(width: i32, instance: &RenderEffect) -> EffectParams<'_> {
+    |                                        ^^^^^^^^^^^^ not found in this scope
+
+error[E0308]: mismatched types
+   --> crates/bae-effects/src/effects/puppet.rs:979:33
+    |
+977 |     fn instance(name: &str, pins: &[Pin]) -> RenderEffect {
+    |                                              ------------ expected `&str` because of return type
+978 |         RenderEffect {
+979 |             path: PrimPath::new(format!("/comps/a/layers/{name}/effects/Puppet")).unwrap(),
+    |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `&str`, found `String`
+
+error[E0277]: the trait bound `f64: From<usize>` is not satisfied
+    --> crates/bae-effects/src/effects/puppet.rs:1059:27
+     |
+1059 |             let from = at(f64::from(tile % 3), f64::from(tile / 3)) * 16.0 + at(3.0, -5.0);
+     |                           ^^^ the trait `From<usize>` is not implemented for `f64`
+     |
+     = help: `f64` implements trait `From<T>`:
+               From<bool>
+               From<f16>
+               From<f32>
+               From<half::bf16>
+               From<half::f16>
+               From<i16>
+               From<i32>
+               From<i8>
+             and 9 others
+
+error[E0277]: the trait bound `f64: From<usize>` is not satisfied
+    --> crates/bae-effects/src/effects/puppet.rs:1059:48
+     |
+1059 |             let from = at(f64::from(tile % 3), f64::from(tile / 3)) * 16.0 + at(3.0, -5.0);
+     |                                                ^^^ the trait `From<usize>` is not implemented for `f64`
+     |
+     = help: `f64` implements trait `From<T>`:
+               From<bool>
+               From<f16>
+               From<f32>
+               From<half::bf16>
+               From<half::f16>
+               From<i16>
+               From<i32>
+               From<i8>
+             and 9 others
+
+Some errors have detailed explanations: E0277, E0308, E0422, E0425.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `bae-effects` (lib test) due to 6 previous errors
+### cargo test --locked -p bae-effects --test puppet
+warning: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `bae-platform` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.59s
+     Running tests/puppet.rs (target/debug/build/bae-effects/ff81a3e4400fad5c/out/puppet-ff81a3e4400fad5c)
+
+running 2 tests
+test one_pin_moves_the_layer_with_it ... FAILED
+test the_layer_alpha_is_traced_in_the_background ... FAILED
+
+failures:
+
+---- one_pin_moves_the_layer_with_it stdout ----
+
+thread 'one_pin_moves_the_layer_with_it' (12288) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: row
+             at ./tests/puppet.rs:30:38
+  18: one_pin_moves_the_layer_with_it
+             at ./tests/puppet.rs:63:23
+  19: puppet::one_pin_moves_the_layer_with_it::{closure#0}
+             at ./tests/puppet.rs:62:37
+  20: <puppet::one_pin_moves_the_layer_with_it::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  21: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+---- the_layer_alpha_is_traced_in_the_background stdout ----
+
+thread 'the_layer_alpha_is_traced_in_the_background' (12289) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wgpu-30.0.2/src/api/instance.rs:65:13:
+No wgpu backend feature that is implemented for the target platform was enabled. See `wgpu::Instance::enabled_backend_features()` for more information.
+stack backtrace:
+   0: __rustc::rust_begin_unwind
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/panicking.rs:676:5
+   1: core::panicking::panic_fmt
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/panicking.rs:80:14
+   2: <wgpu::api::instance::Instance>::new
+   3: create_instance
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:927:20
+   4: {async_fn#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:416:24
+   5: block_on<bae_gpu::context::{impl#5}::new_headless_async::{async_fn_env#0}>
+             at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/pollster-0.4.0/src/lib.rs:126:28
+   6: <bae_gpu::context::GpuContext>::new_headless
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/context.rs:411:9
+   7: bae_gpu::testing::shared_context::{closure#0}
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:39:15
+   8: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:50
+   9: {closure#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:572:19
+  10: {closure#0}<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:40
+  11: <std::sys::sync::once::futex::Once>::call
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sys/sync/once/futex.rs:183:21
+  12: call_once_force<std::sync::once_lock::{impl#0}::initialize::{closure_env#0}<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once.rs:227:20
+  13: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::initialize::<<std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init<bae_gpu::testing::shared_context::{closure#0}>::{closure#0}, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:571:19
+  14: get_or_try_init<bae_gpu::testing::Shared, std::sync::once_lock::{impl#0}::get_or_init::{closure_env#0}<bae_gpu::testing::Shared, bae_gpu::testing::shared_context::{closure_env#0}>, !>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:439:14
+  15: <std::sync::once_lock::OnceLock<bae_gpu::testing::Shared>>::get_or_init::<bae_gpu::testing::shared_context::{closure#0}>
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/std/src/sync/once_lock.rs:350:20
+  16: bae_gpu::testing::shared_context
+             at /home/runner/work/betterAfterEffects/betterAfterEffects/crates/bae-gpu/src/testing.rs:36:25
+  17: the_layer_alpha_is_traced_in_the_background
+             at ./tests/puppet.rs:76:21
+  18: puppet::the_layer_alpha_is_traced_in_the_background::{closure#0}
+             at ./tests/puppet.rs:75:49
+  19: <puppet::the_layer_alpha_is_traced_in_the_background::{closure#0} as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+  20: <fn() -> core::result::Result<(), alloc::string::String> as core::ops::function::FnOnce<()>>::call_once
+             at /rustc/20ddd01716a87c0fcf06ae4752d85a4abc15bcdf/library/core/src/ops/function.rs:250:5
+note: Some details are omitted, run with `RUST_BACKTRACE=full` for a verbose backtrace.
+
+
+failures:
+    one_pin_moves_the_layer_with_it
+    the_layer_alpha_is_traced_in_the_background
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+error: test failed, to rerun pass `-p bae-effects --test puppet`
+### cargo clippy --locked -p bae-anim -p bae-effects -p bae-ui-motion --all-targets -- -D warnings
+error: function `worth` is never used
+   --> crates/bae-platform/src/clipboard.rs:165:4
+    |
+165 | fn worth(kind: &str, all: &[String]) -> bool {
+    |    ^^^^^
+    |
+    = note: `-D dead-code` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[expect(dead_code)]` or `#[allow(dead_code)]`
+
+error: unneeded `return` statement
+   --> crates/bae-platform/src/lib.rs:157:9
+    |
+157 |         return;
+    |         ^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.100.0/index.html#needless_return
+    = note: `-D clippy::needless-return` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::needless_return)]`
+help: remove `return`
+    |
+156 -     if recorded(Launch::Sound) {
+157 -         return;
+156 +     if recorded(Launch::Sound) {
+    |
+
+error: could not compile `bae-platform` (lib) due to 2 previous errors
+warning: build failed, waiting for other jobs to finish...
+DONE
