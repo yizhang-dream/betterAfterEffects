@@ -163,6 +163,14 @@
       if (this.selection === removed) this.selection = entries[0] || null;
     }
   };
+  // Another choice in a list is told to the script, whoever made it: the user, the script itself,
+  // or the row that is gone (AE 26.2.1; no other control tells of a value the script has set).
+  var LISTS = /^(dropdownlist|listbox|treeview)$/;
+  function alike(a, b) {
+    a = [].concat(a || []);
+    b = [].concat(b || []);
+    return a.length === b.length && !a.some(function (item, i) { return item !== b[i]; });
+  }
   Object.defineProperty(Control.prototype, "selection", {
     get: function () { return this._selection; },
     set: function (v) {
@@ -171,13 +179,33 @@
       var selected = entries.filter(function (entry, i) {
         return entry.type !== "separator" && (values.indexOf(i) >= 0 || values.indexOf(entry) >= 0);
       });
+      var was = this._selection;
       this._selection = selected.length && this.properties.multiselect ? selected : selected[0] || null;
+      if (LISTS.test(this.type) && typeof this.onChange === "function" && !alike(was, this._selection)) this.onChange();
     }
   });
+  // An item of a list is its number in calculations, and its text in a sentence (AE 26.2.1).
+  function itemNumber() { return this.index; }
+  function itemText() { return this.text; }
   function addItem(owner, type, text, index) {
     var item = type === "node" ? new Control(type, owner, text) : { type: type, text: String(text), parent: owner };
-    if (type === "node") item.expanded = false;
+    if (type === "node") {
+      var expanded = false;
+      Object.defineProperty(item, "expanded", {
+        get: function () { return expanded; },
+        set: function (value) {
+          if (expanded === !!value) return;
+          expanded = !!value;
+          var tree = listRoot(owner), tell = expanded ? tree.onExpand : tree.onCollapse;
+          if (typeof tell === "function") tell.call(tree, item);
+        }
+      });
+    }
     item.subItems = [];
+    if (type !== "node") {
+      Object.defineProperty(item, "valueOf", { value: itemNumber });
+      Object.defineProperty(item, "toString", { value: itemText });
+    }
     for (var i = 1; i < owner.properties.numberOfColumns; i++) item.subItems.push({ text: "" });
     var root = listRoot(owner);
     Object.defineProperty(item, "selected", {
@@ -279,6 +307,8 @@
 
   Control.prototype.removeAll = function () {
     this.items.length = 0;
+    // (Only a dropdown tells of the choice that is gone with all its items.)
+    if (this.type !== "dropdownlist") this._selection = null;
     reindex(this);
   };
   Control.prototype.add = function (type, bounds, text, options, maximum) {
@@ -601,22 +631,21 @@
         else if (event.kind === "onChange" && !c._edited) continue;
         else c._edited = false;
       }
-      else if (c.type === "treeview" && (event.kind === "onExpand" || event.kind === "onCollapse")) {
-        var branch = rows(c, true)[event.value];
-        branch.expanded = event.kind === "onExpand";
-      }
-      else if (c.type === "listbox" || c.type === "treeview") choose(c, event.value, keys);
-      else if (c.type === "dropdownlist" || c.type === "tabbedpanel") c.selection = event.value;
+      else if (c.type === "tabbedpanel") c.selection = event.value;
       else if (c.type === "checkbox" || c.type === "radiobutton" || c.type === "slider" || c.type === "scrollbar") c.value = event.value;
       if (c.type === "radiobutton" && c.value) pick(c);
       var fn = c[event.kind];
+      // (The choice, or the branch, itself tells the script.)
+      if (event.kind === "onExpand" || event.kind === "onCollapse") {
+        fn = function () { rows(c, true)[event.value].expanded = event.kind === "onExpand"; };
+      }
+      if (event.kind === "onChange" && LISTS.test(c.type)) {
+        fn = function () { if (c.type === "dropdownlist") c.selection = event.value; else choose(c, event.value, keys); };
+      }
       var clicks = event.kind === "onClick" && c._listeners && c._listeners.click && c._listeners.click.length;
       if (typeof fn === "function" || clicks) {
         try {
-          if (typeof fn === "function") {
-            if (event.kind === "onExpand" || event.kind === "onCollapse") fn.call(c, branch);
-            else fn.call(c);
-          }
+          if (typeof fn === "function") fn.call(c);
           if (clicks) listen(c, "click", g.ScriptUI.environment.keyboardState);
         } catch (e) {
           if (!root.visible) throw e;
