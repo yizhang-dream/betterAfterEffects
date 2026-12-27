@@ -2,7 +2,7 @@
 
 use super::*;
 use bae_motion::query;
-use egui::vec2;
+use egui::{pos2, vec2};
 use egui_kittest::kittest::Queryable as _;
 
 fn fixture() -> Ui {
