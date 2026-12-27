@@ -1352,8 +1352,8 @@ fn an_agent_hears_how_its_scripts_save_went() {
         .use_actions(move |inv| send.send(inv).unwrap());
     let service = crate::agent_host::AgentService::new(Arc::new(bae_agent::AuditLog::new()));
     let mailbox = service.mailbox().clone();
-    let server =
-        bae_agent::BaeMcpServer::with_host(mailbox.clone(), crate::agent_host::app_options());
+    let options = crate::agent_host::app_options(bae_agent::AgentNames::default());
+    let server = bae_agent::BaeMcpServer::with_host(mailbox.clone(), options);
     // As `Shell::run_agent_calls`, and the app's actions after it.
     let call = |h: &mut Ui, source: String| {
         let server = server.clone();

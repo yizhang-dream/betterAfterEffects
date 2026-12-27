@@ -1,5 +1,5 @@
 //! The Streamable HTTP endpoint the desktop app serves, its `--attach` relay, and
-//! agents that act as the user (their steps on the user's undo stack).
+//! agents beside the user (their own sublayer and undo steps).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -11,7 +11,7 @@ use bae_agent::{
     RenderError, RgbaImage, Selection, UserSide, Workspace,
 };
 use bae_agent::{Content, ToolResult};
-use bae_model::{AuthorId, PrimPath, Project, Stage, Time};
+use bae_model::{AuthorId, PrimPath, Project, Stage, SublayerId, Time};
 use parking_lot::Mutex;
 use serde_json::{Value as Json, json};
 
@@ -214,7 +214,6 @@ fn endpoint_sessions_auth_and_relay() {
 /// A host like the desktop app's: the workspace plus the user's side.
 struct AppHost {
     workspace: Mutex<Workspace>,
-    user: AuthorId,
     labels: Arc<Mutex<Vec<String>>>,
     selection: Selection,
 }
@@ -223,11 +222,10 @@ impl Host for AppHost {
     fn run(&self, job: Job) -> Result<(), HostError> {
         let mut ws = self.workspace.lock();
         let labels = self.labels.clone();
-        let label_next = move |l: &str| labels.lock().push(l.to_owned());
+        let label_next = move |who: &str, l: &str| labels.lock().push(format!("{who}: {l}"));
         let selection = || self.selection.clone();
         let mut view = ws.view();
         view.user = Some(UserSide {
-            author: &self.user,
             label_next: &label_next,
             selection: &selection,
             line: bae_sync::Line::Main,
@@ -240,77 +238,69 @@ impl Host for AppHost {
     }
 }
 
+/// In the app an agent works beside the user: in its own sublayer, with undo
+/// steps of its own that it takes back whatever the user did since.
 #[test]
-fn agents_act_as_the_user_in_the_app() {
+fn agents_work_beside_the_user_in_the_app() {
     let user = AuthorId::new("user:me").unwrap();
     let labels = Arc::new(Mutex::new(Vec::new()));
-    let title = PrimPath::new("/comps/main/layers/title").unwrap();
     let host = Arc::new(AppHost {
         workspace: Mutex::new(Workspace::new(Project::new())),
-        user: user.clone(),
         labels: labels.clone(),
-        selection: Selection {
-            comp: Some(PrimPath::new("/comps/main").unwrap()),
-            time: Some(Time::from_seconds(0.5)),
-            layers: vec![title.clone()],
-            properties: vec![(title.clone(), "transform:opacity".into())],
-            ..Selection::default()
-        },
+        selection: Selection::default(),
     });
     let options = McpOptions {
         agent_name: Some("claude-code".into()),
         permission: Permission::AnyLayer,
         autosave: false,
-        as_user: true,
+        in_app: true,
         ..McpOptions::default()
     };
-    let server = BaeMcpServer::with_host(host.clone(), options);
-    // The instructions and the project summary say there is no proposal layer.
+    let server = BaeMcpServer::with_host(host.clone(), options.clone());
     assert!(server.instructions().contains("In the BAE app"));
     let r = server.call("stage_describe", json!({}));
-    assert!(text(&r).contains("you edit as the user"), "{}", text(&r));
+    assert!(text(&r).contains("agent/claude-code"), "{}", text(&r));
     let r = server.call("prim_create", json!({"path": "/c", "prim_type": "Comp"}));
     assert!(!r.is_error, "{}", text(&r));
+    let has = |path: &str| {
+        let ws = host.workspace.lock();
+        ws.project.stage.has_prim(&PrimPath::new(path).unwrap())
+    };
+    let users = |id: &str, params: Json| {
+        let mut ws = host.workspace.lock();
+        let ws = &mut *ws;
+        let done = ws
+            .registry
+            .execute(&mut ws.project.stage, &user, id, params);
+        done.unwrap();
+    };
     {
         let ws = host.workspace.lock();
         let stage = &ws.project.stage;
-        // In the user's root layer, on the user's undo stack, named for the agent.
-        assert_eq!(stage.layer_stack().len(), 1, "no proposal layer");
-        assert_eq!(stage.undo_label(&user), Some("claude-code: Create Prim"));
+        let own = SublayerId::new("agent/claude-code").unwrap();
+        assert_eq!(stage.layer_stack(), [own, SublayerId::root()]);
+        assert_eq!(stage.edit_target(), &SublayerId::root());
+        assert!(!stage.can_undo(&user), "not a step of the user's");
     }
     assert_eq!(*labels.lock(), ["claude-code: Create Prim"]);
-    // The agent undoes its own step, not the user's.
+    // The user works on; the agent takes back its own step all the same.
+    users("prim.create", json!({"path": "/mine", "prim_type": "Comp"}));
     let r = server.call("history_undo", json!({}));
     assert!(!r.is_error, "{}", text(&r));
-    assert!(
-        !host
-            .workspace
-            .lock()
-            .project
-            .stage
-            .has_prim(&PrimPath::new("/c").unwrap())
-    );
-    {
-        let mut ws = host.workspace.lock();
-        let ws = &mut *ws;
-        ws.registry
-            .execute(
-                &mut ws.project.stage,
-                &user,
-                "prim.create",
-                json!({"path": "/mine", "prim_type": "Comp"}),
-            )
-            .unwrap();
-    }
-    let r = server.call("history_undo", json!({}));
-    assert!(r.is_error, "the user's own step");
-    assert!(
-        host.workspace
-            .lock()
-            .project
-            .stage
-            .has_prim(&PrimPath::new("/mine").unwrap())
-    );
+    assert!(!has("/c") && has("/mine"));
+    // And the user theirs, with a step of the agent's since.
+    let r = server.call("prim_create", json!({"path": "/d", "prim_type": "Comp"}));
+    assert!(!r.is_error, "{}", text(&r));
+    host.workspace.lock().project.stage.undo(&user).unwrap();
+    assert!(has("/d") && !has("/mine"));
+
+    // Another agent of the name is another author, with another sublayer.
+    let second = BaeMcpServer::with_host(host.clone(), options);
+    let r = second.call("prim_create", json!({"path": "/e", "prim_type": "Comp"}));
+    assert!(!r.is_error, "{}", text(&r));
+    assert_eq!(second.agent_name().as_deref(), Some("claude-code-2"));
+    assert!(!server.call("history_undo", json!({})).is_error);
+    assert!(has("/e") && !has("/d"));
 }
 
 #[test]
@@ -382,11 +372,9 @@ fn frames_are_drawn_after_the_host_job() {
 
 #[test]
 fn the_app_tells_the_selection_and_evaluated_values() {
-    let user = AuthorId::new("user:me").unwrap();
     let title = PrimPath::new("/comps/main/layers/title").unwrap();
     let host = Arc::new(AppHost {
         workspace: Mutex::new(Workspace::new(Project::new())),
-        user,
         labels: Arc::default(),
         selection: Selection {
             comp: Some(PrimPath::new("/comps/main").unwrap()),
@@ -400,7 +388,7 @@ fn the_app_tells_the_selection_and_evaluated_values() {
         agent_name: Some("claude-code".into()),
         permission: Permission::AnyLayer,
         autosave: false,
-        as_user: true,
+        in_app: true,
         ..McpOptions::default()
     };
     let server = BaeMcpServer::with_host(host.clone(), options);

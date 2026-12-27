@@ -7,8 +7,8 @@
 //! Preferences can turn it off (`agent.mcp_endpoint`, on by default).
 //!
 //! Every tool call becomes a job for the UI thread. It runs between frames on the
-//! open document as the user would (one undo step on the user's stack, labelled
-//! "<agent>: <command>"), so panels show the change on the next frame.
+//! open document, so panels show the change on the next frame: in the agent's own
+//! sublayer, as an undo step of the agent's.
 
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
@@ -17,8 +17,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use bae_agent::http::{self, Endpoint};
 use bae_agent::{
-    AuditLog, BaeMcpServer, FrameRenderer, Host, HostError, InstructionsLang, Job, McpOptions,
-    Permission,
+    AgentNames, AuditLog, BaeMcpServer, FrameRenderer, Host, HostError, InstructionsLang, Job,
+    McpOptions, Permission,
 };
 use serde::{Deserialize, Serialize};
 
@@ -140,8 +140,9 @@ impl AgentService {
         let mailbox = self.mailbox.clone();
         let audit = self.audit.clone();
         let renderer = lock(&self.renderer).clone();
+        let names = state_dir.map_or_else(AgentNames::default, names_in);
         let started = Endpoint::start(0, http::new_token(), move || {
-            let server = BaeMcpServer::with_host(mailbox.clone(), app_options())
+            let server = BaeMcpServer::with_host(mailbox.clone(), app_options(names.clone()))
                 .with_audit_log(audit.clone());
             match &renderer {
                 Some(renderer) => server.with_renderer(renderer.clone()),
@@ -211,6 +212,12 @@ fn stop(state: &mut State) {
     state.error = None;
 }
 
+/// The names of agents, apart from those of the other BAE programs on this
+/// computer that have the same project open.
+pub fn names_in(state_dir: &Path) -> AgentNames {
+    AgentNames::in_folder(state_dir.join("agents"))
+}
+
 /// Has the calls run on `ws` wait for the saves their scripts ask for, which
 /// the app does after them.
 pub fn await_saves(ws: &mut bae_agent::WorkspaceMut<'_>, app: &bae_app::App) {
@@ -220,13 +227,14 @@ pub fn await_saves(ws: &mut bae_agent::WorkspaceMut<'_>, app: &bae_app::App) {
     }
 }
 
-/// Agents in the app act as the user: anything in the project, on the user's
-/// undo stack; the user saves.
-pub(crate) fn app_options() -> McpOptions {
+/// Agents in the app may change anything in the project; the user saves. Each has
+/// a name of its own among `names`.
+pub(crate) fn app_options(names: AgentNames) -> McpOptions {
     McpOptions {
         permission: Permission::AnyLayer,
         autosave: false,
-        as_user: true,
+        in_app: true,
+        names,
         lang: match bae_ui::i18n::lang() {
             bae_ui::Lang::Zh => InstructionsLang::Zh,
             bae_ui::Lang::En => InstructionsLang::En,
@@ -347,10 +355,10 @@ mod tests {
     use serde_json::{Value as Json, json};
 
     /// An agent's call over the endpoint (the `bae mcp --attach` relay) runs on
-    /// the open document between "frames": one step on the user's undo stack,
-    /// in History, undone by Edit > Undo.
+    /// the open document between "frames": a step of the agent's, in its own
+    /// sublayer and in History; Edit > Undo is of the user's alone.
     #[test]
-    fn agent_calls_edit_the_document_as_the_user() {
+    fn agent_calls_edit_the_document_beside_the_user() {
         let dir = tempfile::tempdir().unwrap();
         let service = AgentService::new(Arc::new(AuditLog::new()));
         service.apply(true, Some(dir.path()));
@@ -390,20 +398,31 @@ mod tests {
         assert_eq!(replies[1]["result"]["isError"], false, "{out}");
         let title = bae_model::PrimPath::new("/title").unwrap();
         assert!(doc.stage().has_prim(&title));
-        assert_eq!(labels, ["claude-code: Create Prim"]);
-        assert_eq!(
-            doc.undo_state().0.as_deref(),
-            Some("claude-code: Create Prim")
-        );
-        assert_eq!(
-            log.entries().last().unwrap().label,
-            "claude-code: Create Prim"
-        );
-        assert!(matches!(
-            doc.run(&Invocation::new(bae_ui::action::ids::UNDO)),
-            Outcome::Changed
-        ));
-        assert!(!doc.stage().has_prim(&title));
+        assert_eq!(labels, [("claude-code".into(), "Create Prim".into())]);
+        let step = log.entries().last().unwrap().clone();
+        assert_eq!(step.label, "Create Prim");
+        assert_eq!(step.author.unwrap().as_str(), "agent:claude-code");
+        let own = bae_model::SublayerId::new("agent/claude-code").unwrap();
+        assert!(doc.stage().sublayer(&own).unwrap().has_spec(&title));
+        // Nothing for the user to undo.
+        assert_eq!(doc.undo_state(), (None, None));
+        doc.run(&Invocation::new(bae_ui::action::ids::UNDO));
+        assert!(doc.stage().has_prim(&title));
+        // What they change of it is theirs, and their undo gives it back.
+        let set = |v: f64| {
+            let value = json!({"type": "float", "value": v});
+            let params = json!({"path": "/title", "attr": "duration_test", "value": value});
+            Invocation::with_params("attr.set", params)
+        };
+        assert!(matches!(doc.run(&set(1.0)), Outcome::Changed));
+        let is = |doc: &Document| {
+            let title = doc.stage().prim(&title).unwrap();
+            title.value("duration_test").and_then(|v| v.as_f64())
+        };
+        assert_eq!(is(&doc), Some(1.0));
+        doc.run(&Invocation::new(bae_ui::action::ids::UNDO));
+        assert_eq!(is(&doc), None);
+        assert!(doc.stage().has_prim(&title));
         service.shutdown();
     }
 
@@ -444,7 +463,7 @@ mod tests {
             doc.stage(),
             &touch,
             bae_model::Time::ZERO,
-            Some("claude-code: Set Value"),
+            Some("Set Value"),
         );
         assert_eq!(pointers.len(), 2, "{pointers:?}");
         // And on the property's row (the Timeline, Properties, Effect

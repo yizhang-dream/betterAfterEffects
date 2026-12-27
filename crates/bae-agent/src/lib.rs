@@ -39,7 +39,7 @@ mod workspace;
 pub use audit::{AuditEntry, AuditLog, AuditOutcome};
 /// Named versions (`bae-sync`'s history of checkpoints) as tool calls see them.
 pub use bae_sync::History as NamedVersions;
-pub use identity::{AgentIdentity, InvalidAgentName, Permission};
+pub use identity::{AgentIdentity, AgentNames, InvalidAgentName, NameInUse, Permission};
 pub use render::{FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, RgbaImage};
 pub use server::{
     BaeMcpServer, Content, GUIDE_INSTRUCTIONS_EN, GUIDE_INSTRUCTIONS_ZH, InstructionsLang,

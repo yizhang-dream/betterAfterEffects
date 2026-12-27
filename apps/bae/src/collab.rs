@@ -751,7 +751,7 @@ fn agent_pointer_viewer(
         .as_deref()
         .map(|attr| bae_ui_motion::attr_display_name(stage, &touch.path, attr))
         .unwrap_or_else(|| bae_motion::query::display_name_of(stage, &touch.path));
-    let doing = match label.and_then(|l| l.split_once(": ").map(|(_, t)| t).or(Some(l))) {
+    let doing = match label {
         Some(title) if !title.is_empty() => format!("{} · {what}", tr(title)),
         _ => what,
     };

@@ -13,7 +13,7 @@ use crate::audit::{AuditEntry, AuditLog, AuditOutcome, clip_params, unix_ms_now}
 use crate::describe::{
     self, AgentContext, DescribeContext, DescribeParams, FindParams, PrimGetParams,
 };
-use crate::identity::{AgentIdentity, Permission};
+use crate::identity::{AgentIdentity, AgentNames, Permission};
 use crate::render::{
     self, FrameRenderer, FrameRequest, PlaceholderRenderer, RenderError, RgbaImage,
 };
@@ -53,11 +53,11 @@ impl std::str::FromStr for InstructionsLang {
     }
 }
 
-/// The built-in `instructions` text: the guide's rules plus server notes.
-/// Appended in the desktop app, where agents act as the user (no proposal layer).
-const APP_NOTE_EN: &str = "\n\nIn the BAE app\n- You edit the project open in BAE as the user: your changes go to the user's current edit target and onto the user's undo stack, labelled \"<you>: <command>\" in History and Edit > Undo. There is no proposal sublayer here, so rule 2 does not apply and sublayer_diff does not show your work (check with render_frame and prim_get).\n- The user sees each change at once and may keep working meanwhile. history_undo undoes only your own last step; when the user's step is on top, ask them.\n- selection_get tells what the user has selected (comp, current frame, layers, properties, keyframes): start there when they say \"this layer\" or \"here\".\n- Nothing is saved for you: the user saves the project. When they ask you to save, run app.project.save() or app.project.save(new File(path)) with script_run (.bae, .baez or .aep); \"saved\" in the reply is true, or tells what an .aep file has no place for, or why it was not saved: tell the user.\n- Branches: branch_list, branch_create, branch_switch and branch_merge work on the project's lines (a branch is a separate line of work, merged back later); the user's view switches with you, and history_list / history_checkpoint are about the line being edited.\n";
-const APP_NOTE_ZH: &str = "\n\n在 BAE 应用里\n- 你以用户身份修改 BAE 里打开的工程：修改写入用户当前的编辑目标和用户的撤销栈，历史面板和 编辑 > 撤消 里显示为 \"<你>: 命令名\"。这里没有提案子层，所以第 2 条不适用，sublayer_diff 也看不到你的修改（用 render_frame 和 prim_get 检查）。\n- 用户实时看到每个修改，也可能同时在操作。history_undo 只撤销你自己的最后一步；最上面是用户的步骤时，请让用户处理。\n- selection_get 告诉你用户选中了什么（合成、当前帧、图层、属性、关键帧）：用户说“这个图层”“这里”时先调用它。\n- 不会替你保存：工程由用户保存。用户要你保存时，用 script_run 运行 app.project.save() 或 app.project.save(new File(路径))（.bae、.baez 或 .aep）；返回里的 \"saved\" 是 true，或者写着 .aep 里放不下的内容，或者没存成的原因，请转告用户。\n- 分支：branch_list、branch_create、branch_switch、branch_merge 操作工程的各条线（分支是单独的一条工作线，之后合并回来）；用户的画面跟着你切换，history_list / history_checkpoint 针对正在编辑的那条线。\n";
+/// Appended in the desktop app.
+const APP_NOTE_EN: &str = "\n\nIn the BAE app\n- You edit the project open in BAE, beside the user: your changes go to your own sublayer agent/<you> and are undo steps of your own. Another agent of your name makes you <you>-2: stage_describe tells your name and sublayer.\n- The user sees each change at once and may keep working meanwhile. What they edit after you is theirs: do not write it again. history_undo undoes your last step, whatever they did since; what they changed of it since stays.\n- When they ask for it you may delete, move and rename what is theirs, too: those change every sublayer, and are steps of yours.\n- selection_get tells what the user has selected (comp, current frame, layers, properties, keyframes): start there when they say \"this layer\" or \"here\".\n- Nothing is saved for you: the user saves the project. When they ask you to save, run app.project.save() or app.project.save(new File(path)) with script_run (.bae, .baez or .aep); \"saved\" in the reply is true, or tells what an .aep file has no place for, or why it was not saved: tell the user.\n- Branches: branch_list, branch_create, branch_switch and branch_merge work on the project's lines (a branch is a separate line of work, merged back later); the user's view switches with you, and history_list / history_checkpoint are about the line being edited.\n";
+const APP_NOTE_ZH: &str = "\n\n在 BAE 应用里\n- 你和用户一起改 BAE 里打开的工程：你的修改写入你自己的工程层 agent/<你>，是你自己的撤消步骤。已经有同名的 Agent 时，你叫 <你>-2：stage_describe 会告诉你名字和工程层。\n- 用户实时看到每个修改，也可能同时在操作。用户在你之后改过的就是用户的，不要再写回去。history_undo 撤消你自己的最后一步，不管用户后来做了什么；其中用户后来改过的留着用户的。\n- 用户要求时，你也可以删除、移动、重命名用户的东西：这些会改到每一个工程层，也算你的步骤。\n- selection_get 告诉你用户选中了什么（合成、当前帧、图层、属性、关键帧）：用户说“这个图层”“这里”时先调用它。\n- 不会替你保存：工程由用户保存。用户要你保存时，用 script_run 运行 app.project.save() 或 app.project.save(new File(路径))（.bae、.baez 或 .aep）；返回里的 \"saved\" 是 true，或者写着 .aep 里放不下的内容，或者没存成的原因，请转告用户。\n- 分支：branch_list、branch_create、branch_switch、branch_merge 操作工程的各条线（分支是单独的一条工作线，之后合并回来）；用户的画面跟着你切换，history_list / history_checkpoint 针对正在编辑的那条线。\n";
 
+/// The built-in `instructions` text: the guide's rules plus server notes.
 pub fn instructions(lang: InstructionsLang) -> String {
     match lang {
         InstructionsLang::En => format!("{}{SERVER_NOTE_EN}", GUIDE_INSTRUCTIONS_EN.trim_end()),
@@ -78,9 +78,11 @@ pub struct McpOptions {
     pub lang: InstructionsLang,
     /// Replace the built-in instructions entirely.
     pub instructions: Option<String>,
-    /// In the desktop app: agents with [`Permission::AnyLayer`] write as the user
-    /// (their undo stack, steps labelled "<agent>: …") instead of a proposal.
-    pub as_user: bool,
+    /// It is the desktop app, with a user beside the agents (the instructions
+    /// say so).
+    pub in_app: bool,
+    /// The names of the agents at work beside this one.
+    pub names: AgentNames,
 }
 
 impl Default for McpOptions {
@@ -91,7 +93,8 @@ impl Default for McpOptions {
             autosave: true,
             lang: InstructionsLang::En,
             instructions: None,
-            as_user: false,
+            in_app: false,
+            names: AgentNames::default(),
         }
     }
 }
@@ -392,19 +395,19 @@ impl BaeMcpServer {
         if let Some(s) = slot.as_ref() {
             return Ok(s.identity().clone());
         }
-        let identity = match &self.options.agent_name {
+        let called = match &self.options.agent_name {
             Some(n) => AgentIdentity::new(n).map_err(|e| AgentError::Invalid(e.to_string()))?,
             None => AgentIdentity::from_client_name(client_name.unwrap_or("agent")),
         };
+        let session = AgentSession::new(called, self.options.permission)
+            .with_names(self.options.names.clone());
+        let identity = session.identity().clone();
         tracing::info!(
             "agent {} connected ({} permission)",
             identity.name(),
             self.options.permission
         );
-        *slot = Some(
-            AgentSession::new(identity.clone(), self.options.permission)
-                .with_as_user(self.options.as_user),
-        );
+        *slot = Some(session);
         Ok(identity)
     }
 
@@ -490,7 +493,7 @@ impl BaeMcpServer {
             return text.clone();
         }
         let mut text = instructions(self.options.lang);
-        if self.options.as_user && self.options.permission == Permission::AnyLayer {
+        if self.options.in_app {
             text.push_str(match self.options.lang {
                 InstructionsLang::En => APP_NOTE_EN,
                 InstructionsLang::Zh => APP_NOTE_ZH,
@@ -661,9 +664,7 @@ impl BaeMcpServer {
                 let session = self.session.lock();
                 let ctx = DescribeContext {
                     location: ws.project.location().map(|l| l.display().to_string()),
-                    agent: session
-                        .as_ref()
-                        .map(|s| AgentContext::of(s, &ws.project.stage)),
+                    agent: session.as_ref().map(AgentContext::of),
                 };
                 let Some(id) = &p.checkpoint else {
                     return Ok(

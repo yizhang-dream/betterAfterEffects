@@ -128,18 +128,15 @@ pub struct AgentContext {
     pub author: String,
     pub permission: String,
     pub edit_target: SublayerId,
-    /// Writes as the user (the desktop app): no proposal layer.
-    pub as_user: bool,
 }
 
 impl AgentContext {
-    pub fn of(session: &AgentSession, stage: &Stage) -> Self {
+    pub fn of(session: &AgentSession) -> Self {
         AgentContext {
             name: session.identity().name().to_owned(),
             author: session.identity().author().to_string(),
             permission: session.permission().to_string(),
-            edit_target: session.writes_to(stage).clone(),
-            as_user: session.acts_as_user(),
+            edit_target: session.edit_target().clone(),
         }
     }
 }
@@ -324,13 +321,7 @@ pub fn describe_stage(
         "BAE project: {}",
         ctx.location.as_deref().unwrap_or("(unsaved)")
     );
-    if let Some(a) = ctx.agent.as_ref().filter(|a| a.as_user) {
-        let _ = writeln!(
-            out,
-            "You: agent {}, permission {}; you edit as the user: edits go to their edit target {} and onto their undo stack (no proposal layer)",
-            a.name, a.permission, a.edit_target,
-        );
-    } else if let Some(a) = &ctx.agent {
+    if let Some(a) = &ctx.agent {
         let exists = stage.sublayer(&a.edit_target).is_some();
         let _ = writeln!(
             out,
@@ -645,7 +636,7 @@ pub fn sublayer_list(stage: &Stage, session: Option<&AgentSession>) -> Json {
             if let Some(s) = session {
                 j["yours"] = json!(s.identity().owns(l.id()));
                 j["writable"] = json!(s.may_write(l.id()));
-                j["edit_target"] = json!(s.writes_to(stage) == l.id());
+                j["edit_target"] = json!(s.edit_target() == l.id());
             }
             j
         })
@@ -657,9 +648,8 @@ pub fn sublayer_list(stage: &Stage, session: Option<&AgentSession>) -> Json {
             "author": s.identity().author(),
             "permission": s.permission(),
             "proposal_layer": s.identity().proposal_layer(),
-            "edit_target": s.writes_to(stage),
-            "edit_target_exists": stage.sublayer(s.writes_to(stage)).is_some(),
-            "as_user": s.acts_as_user(),
+            "edit_target": s.edit_target(),
+            "edit_target_exists": stage.sublayer(s.edit_target()).is_some(),
         });
     }
     out

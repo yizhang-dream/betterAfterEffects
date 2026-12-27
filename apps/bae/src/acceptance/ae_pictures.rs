@@ -45,7 +45,7 @@ impl Maker {
     fn by_agent(&mut self, command: &str, params: Json) {
         use bae_agent::{AgentIdentity, AgentSession, Permission, Selection, Step};
         let agent = AgentIdentity::new("check").unwrap();
-        let mut agent = AgentSession::new(agent, Permission::AnyLayer).with_as_user(true);
+        let mut agent = AgentSession::new(agent, Permission::AnyLayer);
         let step = Step {
             command: command.to_owned(),
             params,

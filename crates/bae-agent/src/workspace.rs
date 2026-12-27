@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bae_model::{AuthorId, CommandRegistry, DynCommand, PrimPath, Project, Time};
+use bae_model::{CommandRegistry, DynCommand, PrimPath, Project, Time};
 use bae_sync::history::HISTORY_FILE;
 use bae_sync::{History, Line, Prefer, SyncError};
 use parking_lot::Mutex;
@@ -83,17 +83,15 @@ pub struct WorkspaceMut<'a> {
     pub project: &'a mut Project,
     pub registry: &'a CommandRegistry,
     pub history: &'a mut History,
-    /// The desktop app's side: agents that act as the user write with its author.
+    /// The desktop app's side.
     pub user: Option<UserSide<'a>>,
 }
 
 /// The person at the desktop app (see [`WorkspaceMut::user`]).
 pub struct UserSide<'a> {
-    /// Their author: undo steps written with it are on their undo stack.
-    pub author: &'a AuthorId,
-    /// Called with an undo label just before the step is written (the app's
-    /// History panel labels its next entry with it).
-    pub label_next: &'a dyn Fn(&str),
+    /// Called with the agent's name and the label of its step just before that is
+    /// written (the app's History panel labels its next entry with it).
+    pub label_next: &'a dyn Fn(&str, &str),
     /// What they have selected (`selection.get`).
     pub selection: &'a dyn Fn() -> Selection,
     /// The line of the project they edit (the history tools list its

@@ -2390,9 +2390,8 @@ impl Shell {
         }
     }
 
-    /// Run the tool calls agents posted, on the open project as the user would
-    /// (one undo step each, "<agent>: <command>" in History and Edit > Undo).
-    /// The last change shows as a notice while an agent edits.
+    /// Run the tool calls agents posted, on the open project (one undo step of
+    /// the agent's each). The last change shows as a notice while an agent edits.
     fn run_agent_calls(&mut self) {
         let Some(service) = self.agents.clone() else {
             return;
@@ -2426,18 +2425,14 @@ impl Shell {
                 self.document.stage(),
                 &touch,
                 time,
-                labels.last().map(String::as_str),
+                labels.last().map(|(_, label)| label.as_str()),
             ) {
                 self.agent_pointers.push(Instant::now(), pointer);
             }
         }
         self.step_agent_pointers();
-        if let Some(label) = labels.last() {
-            let text = match label.split_once(": ") {
-                Some((agent, title)) => format!("{agent}: {}", crate::i18n::tr(title)),
-                None => label.clone(),
-            };
-            self.set_notice(text);
+        if let Some((agent, label)) = labels.last() {
+            self.set_notice(format!("{agent}: {}", crate::i18n::tr(label)));
         }
         if let Some(menu) = &mut self.menu {
             menu.set_undo_state(self.document.undo_state());

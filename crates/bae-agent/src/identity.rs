@@ -1,9 +1,13 @@
 //! Agent identity and permission levels.
 
 use std::fmt;
+use std::fs::{File, TryLockError};
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use bae_model::{AuthorId, SublayerId};
+use parking_lot::Mutex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -121,6 +125,13 @@ impl AgentIdentity {
         AgentIdentity::new(name).unwrap_or_else(|_| AgentIdentity::new("agent").expect("valid"))
     }
 
+    /// The `n`th of this name: `claude-code-2`.
+    fn numbered(&self, n: usize) -> Self {
+        let end = format!("-{n}");
+        let name = &self.name[..self.name.len().min(MAX_NAME - end.len())];
+        AgentIdentity::new(&format!("{name}{end}")).expect("valid as before")
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -146,9 +157,169 @@ impl AgentIdentity {
     }
 }
 
+/// The names agents have at the moment. Two of one name would be one author with
+/// one undo stack, writing one sublayer: the second gets a number.
+#[derive(Clone, Debug, Default)]
+pub struct AgentNames {
+    /// The proposal sublayer of each in this program.
+    taken: Arc<Mutex<Vec<SublayerId>>>,
+    /// Where the programs on this computer that have the same project open mark
+    /// theirs.
+    folder: Option<PathBuf>,
+}
+
+/// A name in use, free again when this is dropped.
+#[derive(Debug)]
+pub struct NameInUse {
+    names: AgentNames,
+    of: SublayerId,
+    /// Locked as long as the program runs, however it ends.
+    _marked: Option<File>,
+}
+
+impl AgentNames {
+    /// Names that are apart from those of other programs, too, by files in `folder`.
+    pub fn in_folder(folder: PathBuf) -> Self {
+        AgentNames {
+            taken: Arc::default(),
+            folder: Some(folder),
+        }
+    }
+
+    /// `want`, or with a number the first of its name that nobody has here or, for
+    /// `project`, in another program, and that `free` says yes to.
+    pub fn take(
+        &self,
+        want: &AgentIdentity,
+        project: Option<&Path>,
+        free: impl Fn(&AgentIdentity) -> bool,
+    ) -> (AgentIdentity, NameInUse) {
+        let mut n = 1;
+        loop {
+            let agent = match n {
+                1 => want.clone(),
+                n => want.numbered(n),
+            };
+            // (Whatever the reason, a hundred agents of one name are not told apart.)
+            if (n > 100 || free(&agent))
+                && let Some(name) = self.mark(&agent, project, n > 100)
+            {
+                return (agent, name);
+            }
+            n += 1;
+        }
+    }
+
+    fn mark(
+        &self,
+        agent: &AgentIdentity,
+        project: Option<&Path>,
+        anyway: bool,
+    ) -> Option<NameInUse> {
+        let of = agent.proposal_layer().clone();
+        let mut taken = self.taken.lock();
+        if !anyway && taken.contains(&of) {
+            return None;
+        }
+        let marked = match self.folder.as_deref().zip(project).filter(|_| !anyway) {
+            Some((folder, project)) => match lock_file(folder, project, agent) {
+                Ok(file) => Some(file),
+                Err(TryLockError::WouldBlock) => return None,
+                // (Without a place for it, only the agents of this program are told apart.)
+                Err(TryLockError::Error(_)) => None,
+            },
+            None => None,
+        };
+        taken.push(of.clone());
+        let names = self.clone();
+        Some(NameInUse {
+            names,
+            of,
+            _marked: marked,
+        })
+    }
+}
+
+/// The file that is locked while an agent of this name works on `project`.
+fn lock_file(folder: &Path, project: &Path, agent: &AgentIdentity) -> Result<File, TryLockError> {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::hash::DefaultHasher::new();
+    project
+        .canonicalize()
+        .unwrap_or_else(|_| project.to_owned())
+        .hash(&mut hash);
+    let name = agent.name().to_ascii_lowercase();
+    let file = folder.join(format!("{:016x}-{name}.lock", hash.finish()));
+    let opened = std::fs::create_dir_all(folder).and_then(|()| File::create(file));
+    let file = opened.map_err(TryLockError::Error)?;
+    file.try_lock()?;
+    Ok(file)
+}
+
+impl Drop for NameInUse {
+    fn drop(&mut self) {
+        let mut taken = self.names.taken.lock();
+        if let Some(at) = taken.iter().position(|of| *of == self.of) {
+            taken.swap_remove(at);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_second_of_a_name_gets_a_number() {
+        let names = AgentNames::default();
+        let claude = AgentIdentity::new("claude-code").unwrap();
+        let any = |_: &AgentIdentity| true;
+        let (a, first) = names.take(&claude, None, any);
+        let (b, _second) = names.take(&claude, None, any);
+        let (c, _third) = names.take(&claude, None, any);
+        assert_eq!(
+            [a.name(), b.name(), c.name()],
+            ["claude-code", "claude-code-2", "claude-code-3"]
+        );
+        assert_eq!(b.author().as_str(), "agent:claude-code-2");
+        assert_eq!(b.proposal_layer().as_str(), "agent/claude-code-2");
+        // Of the same layer: `Claude-Code` would write `agent/claude-code`, too.
+        let same = AgentIdentity::new("Claude-Code").unwrap();
+        let (same, _name) = names.take(&same, None, any);
+        assert_eq!(same.name(), "Claude-Code-4");
+        // One that has gone leaves its name.
+        drop(first);
+        let (again, _name) = names.take(&claude, None, any);
+        assert_eq!(again.name(), "claude-code");
+        // Somebody elsewhere has one of them.
+        let elsewhere = |a: &AgentIdentity| a.name() != "codex";
+        let codex = AgentIdentity::new("codex").unwrap();
+        assert_eq!(names.take(&codex, None, elsewhere).0.name(), "codex-2");
+        // A long one is cut for the number.
+        let long = AgentIdentity::new(&"x".repeat(64)).unwrap();
+        let (_, _name) = names.take(&long, None, any);
+        let (second, _name) = names.take(&long, None, any);
+        assert_eq!(second.name(), format!("{}-2", "x".repeat(62)));
+    }
+
+    /// Two programs that have one project open: `bae mcp` twice.
+    #[test]
+    fn programs_tell_their_agents_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let [one, two] = [0, 1].map(|_| AgentNames::in_folder(dir.path().join("agents")));
+        let claude = AgentIdentity::new("claude-code").unwrap();
+        let film = dir.path().join("film.bae");
+        let any = |_: &AgentIdentity| true;
+        let (a, first) = one.take(&claude, Some(&film), any);
+        let (b, _second) = two.take(&claude, Some(&film), any);
+        assert_eq!([a.name(), b.name()], ["claude-code", "claude-code-2"]);
+        drop(first);
+        let (c, _third) = two.take(&claude, Some(&film), any);
+        assert_eq!(c.name(), "claude-code");
+        // In another project it is the first.
+        let other = dir.path().join("other.bae");
+        assert_eq!(one.take(&claude, Some(&other), any).0.name(), "claude-code");
+    }
 
     #[test]
     fn names() {

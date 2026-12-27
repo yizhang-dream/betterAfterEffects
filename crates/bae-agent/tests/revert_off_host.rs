@@ -29,7 +29,6 @@ fn rollbacks_replay_nothing_on_the_host_thread() {
         agent_name: Some("tester".into()),
         permission: Permission::AnyLayer,
         autosave: false,
-        as_user: true,
         ..McpOptions::default()
     };
     let server = BaeMcpServer::new(workspace.clone(), options);

@@ -193,6 +193,9 @@ impl AppModule for McpCliModule {
                 permission,
                 autosave: !m.get_flag("no-autosave"),
                 lang,
+                names: (ctx.app.resource::<AppDirs>())
+                    .map(|dirs| crate::agent_host::names_in(&dirs.state))
+                    .unwrap_or_default(),
                 ..McpOptions::default()
             };
             if let Some(name) = &options.agent_name {
