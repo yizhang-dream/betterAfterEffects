@@ -4260,6 +4260,38 @@ fn scripts_reach_the_geometry_options() {
     );
 }
 
+/// It reads the file of footage the project has, and names none: a script may.
+/// (AE's scripts do it with the menu command, which needs the window.)
+#[test]
+fn a_script_makes_shapes_of_an_illustrator_file() {
+    let mut fx = Fx::new();
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../bae-interop-ai/tests/data/illustrator/structure.ai"
+    );
+    fx.ok(r#"app.project.items.addComp("Board", 300, 200, 1, 5, 30); 1"#);
+    let comp = query::comps(&fx.stage)[0].clone();
+    let text = |value: &str| json!({"type": "enum", "value": value});
+    let size = |value: i64| json!({"type": "int", "value": value});
+    let attrs = json!({"kind": text("vector"), "width": size(300), "height": size(200)});
+    let import = json!({"comp": comp, "files": [{"path": file, "attrs": attrs}]});
+    fx.reg
+        .execute(&mut fx.stage, &fx.author, "item.import", import)
+        .unwrap();
+    let made = fx.ok(
+        r#"
+        var comp, items = app.project.items;
+        for (var i = 1; i <= items.length; i++) if (items[i] instanceof CompItem) comp = items[i];
+        var art = comp.layer(1);
+        var made = bae.commands.invoke("layer.create_shapes_from_vector", { layers: [art.primPath] });
+        var shape = comp.layer(1);
+        [comp.numLayers, made.layers[0] == shape.primPath, art.enabled,
+         shape.property("ADBE Root Vectors Group").numProperties > 1];
+        "#,
+    );
+    assert_eq!(made, json!([2.0, true, false, true]));
+}
+
 /// The Tracker panel's trackers are in the layer's Motion Trackers group (#2246).
 #[test]
 fn scripts_read_motion_trackers() {
