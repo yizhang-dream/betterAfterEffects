@@ -99,19 +99,46 @@ class Walk:
         self.hand.drag(self.canvas(*start), self.canvas(*end))
         self.settle()
 
+    def menu(self, name, line):
+        """Clicks a line of a menu; `False`: it is not there."""
+        at = self.middle(name)
+        if not at:
+            return False
+        self.hand.click(at)
+        time.sleep(1.5)
+        # (With its key after the name.)
+        found = [n for n in self.lines() if n[0].split("\t")[0] == self.word(line)]
+        if found:
+            _, left, top, right, bottom = found[0]
+            self.hand.click(((left + right) / 2, (top + bottom) / 2))
+        else:
+            print("menu:", [n[0] for n in self.lines()][:70])
+            press("Esc")
+            press("Esc")
+        self.settle()
+        return bool(found)
+
     def open_panel(self, name):
-        """Out of the Window menu; `False`: it is not there then."""
-        menu = self.middle("Window")
-        if menu:
-            self.hand.click(menu)
-            self.settle()
-            lines = [n for n in self.seen() if n[0] == self.word(name) and n[3] > n[1]]
-            if lines:
-                # (A tab with the same name is at the right.)
-                line = min(lines, key=lambda n: n[1])
-                self.hand.click(((line[1] + line[3]) / 2, (line[2] + line[4]) / 2))
-                self.settle()
-        return bool(self.rect(name))
+        return self.menu("Window", name) and bool(self.rect(name))
+
+    def lines(self):
+        """What is in the menus that are open: each is a window of its own to Windows."""
+        import ctypes as C
+        from ctypes import wintypes as T
+
+        out, window = [], None
+        while window := U.FindWindowExW(None, window, "#32768", None):
+            pid = T.DWORD()
+            U.GetWindowThreadProcessId(window, C.byref(pid))
+            if pid.value == self.bae.process.pid and U.IsWindowVisible(window):
+                a = self.panels
+                found = a.a.ElementFromHandle(window).FindAllBuildCache(4, a.a.CreateTrueCondition(), a.request)
+                for i in range(found.Length):
+                    e = found.GetElement(i)
+                    r = e.CachedBoundingRectangle
+                    if e.CachedName:
+                        out.append((e.CachedName, r.left, r.top, r.right, r.bottom))
+        return out
 
     def places(self):
         """`transform:position` of everything on the canvas, as it is written."""
@@ -153,7 +180,8 @@ def layers(w):
         if at:
             hand.click(at)
             w.settle()
-            w.step("menu_" + menu.lower(), True, f"the {menu} menu")
+            w.step("menu_" + menu.lower(), w.lines(), f"the {menu} menu")
+            press("Esc")
             press("Esc")
     hand.click(w.middle("Properties") or w.canvas(0.95, 0.95))
     w.settle()
@@ -220,9 +248,10 @@ def tools(w):
     w.drag("M", (0.76, 0.70), (0.84, 0.85))
     first = paths()
     w.drag("M", (0.80, 0.75), (0.90, 0.90))
-    hand.click(w.canvas(0.70, 0.95))
+    # (With the rectangle tool a click would ask for the size.)
     press("V")
     w.settle(0.8)
+    hand.click(w.canvas(0.70, 0.95))
     hand.drag(w.canvas(0.74, 0.67), w.canvas(0.92, 0.93))
     w.settle()
     press("Shift+M")
@@ -327,17 +356,10 @@ def walk(w, saved, project):
     w.settle(3)
     w.step("save", os.path.exists(project), "Ctrl+S asks for a name and writes the project")
     w.last = {kind: w.count(kind) for kind in ("ArtPath", "ArtText", "ArtGroup", "Artboard")}
-    menu = w.middle("File")
-    if menu:
-        hand.click(menu)
-        w.settle()
-        w.step("menu", True, "the File menu")
-        line = w.middle("Save as Illustrator File...")
-        if line:
-            hand.click(line)
-            w.choose(saved)
-            until(lambda: os.path.exists(saved), 30, None)
-            w.settle(3)
+    if w.menu("File", "Save as Illustrator File..."):
+        w.choose(saved)
+        until(lambda: os.path.exists(saved), 30, None)
+        w.settle(3)
     w.step("save_ai", os.path.exists(saved), "File > Save as Illustrator File writes an .ai file")
 
 
