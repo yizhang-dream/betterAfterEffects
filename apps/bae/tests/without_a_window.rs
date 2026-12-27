@@ -92,6 +92,32 @@ fn commands_open_an_ae_project() {
     assert!(render("Nothing").contains("Main Comp"));
 }
 
+/// The footage beside a project is found however the project is named: by its whole path, or by
+/// its name alone from the folder it is in.
+#[test]
+fn footage_beside_a_project_named_without_its_folder_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let project = aep(dir.path(), "t1");
+    std::fs::write(dir.path().join("tile.png"), b"a picture").unwrap();
+    let export = |project: &Path| -> Json {
+        let mut c = bae();
+        c.current_dir(dir.path()).arg("export-json").arg(project);
+        let out = c.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let whole = export(&project);
+    let file = std::fs::canonicalize(dir.path().join("tile.png")).unwrap();
+    let file = bae_model::asset::to_slash(&file);
+    assert!(whole.to_string().contains(&*file), "{file} is not in it");
+    for name in ["t1.aep", "./t1.aep"] {
+        assert!(
+            export(Path::new(name)) == whole,
+            "another project from {name}"
+        );
+    }
+}
+
 /// A session with `bae mcp`.
 struct Mcp {
     child: Child,
