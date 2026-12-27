@@ -2016,7 +2016,33 @@ impl Transaction<'_> {
                 self.record_cover(&target, &path, &attr)?;
             }
         }
+        if target.is_agent_proposal()
+            && !matches!(op, Op::SetAttr { .. })
+            && let Some((path, attr)) = edited_attr(&op)
+        {
+            let (path, attr) = (path.clone(), attr.to_owned());
+            self.begin_as_shown(&target, &path, &attr)?;
+        }
         self.apply_to(&target, op)
+    }
+
+    /// An edit of a part of what a weaker sublayer says about the attribute (one
+    /// keyframe, the value under an expression) is an edit of all of it: what
+    /// `proposal` says takes its place as a whole. So it begins with that.
+    fn begin_as_shown(&mut self, proposal: &SublayerId, path: &PrimPath, attr: &str) -> Result<()> {
+        let stack = self.stage.layer_stack();
+        let at = stack.iter().position(|id| id == proposal);
+        let mut below = stack[at.map_or(stack.len(), |at| at)..].iter();
+        let says = |id: &SublayerId| self.stage.sublayers.get(id)?.attr(path, attr);
+        if says(proposal).is_some() {
+            return Ok(());
+        }
+        let Some(spec) = below.find_map(says).cloned() else {
+            return Ok(());
+        };
+        self.ensure_spec_in(proposal, path)?;
+        let (path, attr, spec) = (path.clone(), attr.to_owned(), Some(spec));
+        self.apply_to(proposal, Op::SetAttr { path, attr, spec })
     }
 
     /// When `proposal` has no opinion on `path`.`attr` yet: the fingerprint
@@ -2140,7 +2166,9 @@ impl Transaction<'_> {
     }
 
     /// Clears `attr` of `path` in the edit target. For a person also what agents
-    /// propose there, when nothing else decides it: turned off, it is off.
+    /// propose there, when nothing else decides it: turned off, it is off. For an
+    /// agent also what the sublayers below its own say, if it may: it cannot
+    /// say in its own that there is nothing.
     pub fn clear_attr(&mut self, path: &PrimPath, attr: &str) -> Result<()> {
         let has = |tx: &Self, id: &SublayerId| {
             let layer = tx.stage.sublayers.get(id);
@@ -2168,6 +2196,12 @@ impl Transaction<'_> {
             });
         }
         let target = self.target.clone();
+        if target.is_agent_proposal() {
+            let below = self.stage.layer_stack().iter();
+            let below = below.skip_while(|id| **id != target).skip(1);
+            let below = below.filter(|id| has(self, id) && self.may_write(id));
+            holders.extend(below.cloned());
+        }
         holders.extend(has(self, &target).then_some(target));
         for id in &holders {
             let (path, attr) = (path.clone(), attr.to_owned());
