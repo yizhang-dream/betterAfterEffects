@@ -680,32 +680,13 @@ impl TextLayout {
         if !flat.runs.is_empty() {
             out.push((bae_anim::glam::DMat4::IDENTITY, flat));
         }
-        for (index, c) in self.chars.iter().enumerate() {
+        for index in 0..self.chars.len() {
             let Some(matrix) = three_d(index) else {
                 continue;
             };
-            let runs: Vec<GlyphRun> = self
-                .runs
-                .iter()
-                .filter_map(|run| {
-                    let glyphs: Vec<PositionedGlyph> = run
-                        .glyphs
-                        .iter()
-                        .filter(|g| g.char_index == index)
-                        .map(|g| PositionedGlyph {
-                            char_index: 0,
-                            ..*g
-                        })
-                        .collect();
-                    (!glyphs.is_empty()).then(|| GlyphRun {
-                        glyphs,
-                        ..run.clone()
-                    })
-                })
-                .collect();
-            if runs.is_empty() {
+            let Some(alone) = self.characters(index..index + 1) else {
                 continue;
-            }
+            };
             let mut style = self.styles[index];
             style.transform = Affine::IDENTITY;
             style.matrix_3d = None;
@@ -714,15 +695,99 @@ impl TextLayout {
             out.push((
                 matrix,
                 TextLayout {
-                    runs,
-                    chars: vec![c.clone()],
                     styles: vec![style],
-                    ..TextLayout::empty(self.paint)
+                    ..alone
                 },
             ));
         }
         Some(out)
     }
+
+    /// `which` of the characters, where they are, without their styles; `None` when they draw
+    /// nothing.
+    fn characters(&self, which: Range<usize>) -> Option<TextLayout> {
+        let of_run = |run: &GlyphRun| {
+            let here = run.glyphs.iter().filter(|g| which.contains(&g.char_index));
+            let glyphs: Vec<_> = here
+                .map(|g| PositionedGlyph {
+                    char_index: g.char_index - which.start,
+                    ..*g
+                })
+                .collect();
+            (!glyphs.is_empty()).then(|| GlyphRun {
+                glyphs,
+                ..run.clone()
+            })
+        };
+        let runs: Vec<GlyphRun> = self.runs.iter().filter_map(of_run).collect();
+        (!runs.is_empty()).then(|| TextLayout {
+            runs,
+            chars: self.chars[which.clone()].to_vec(),
+            ..TextLayout::empty(self.paint)
+        })
+    }
+}
+
+/// Characters that move together.
+pub(crate) struct Moving {
+    pub layout: TextLayout,
+    pub opacity: f32,
+    /// Where they are in each of the layouts.
+    pub places: Vec<Affine>,
+}
+
+/// The characters of `layouts`, one text at several times, by how they move, in the order they
+/// are drawn, and otherwise as in the first: as AE 26.2.1 blurs text. `None` when more than
+/// their places changes that it can tell, or they are not drawn one over the other.
+pub(crate) fn moving(layouts: &[&TextLayout]) -> Option<Vec<Moving>> {
+    /// More are drawn as a whole.
+    const MOST: usize = 512;
+    let first = *layouts.first()?;
+    let count = first.chars.len();
+    let alike = |l: &&TextLayout| {
+        l.runs == first.runs
+            && l.styles.len() == count
+            && l.styles.iter().all(|s| s.matrix_3d.is_none())
+    };
+    if first.fill_and_stroke != FillAndStroke::PerCharacter
+        || first.blend != bae_vector::BlendMode::Normal
+        || !layouts.iter().all(alike)
+    {
+        return None;
+    }
+    let places = |i: usize| layouts.iter().map(move |l| l.styles[i].transform);
+    let mut out = Vec::new();
+    let mut from = 0;
+    while from < count {
+        let mut to = from + 1;
+        while to < count && places(to).eq(places(from)) {
+            to += 1;
+        }
+        if let Some(alone) = first.characters(from..to) {
+            if out.len() == MOST {
+                return None;
+            }
+            let mut styles = first.styles[from..to].to_vec();
+            for style in &mut styles {
+                let [a, b, c, d, ..] = style.transform.as_coeffs();
+                let size = [a.hypot(b), c.hypot(d)];
+                style.blur = [0, 1].map(|i| crate::animator::blur_before(style.blur[i], size[i]));
+                (style.transform, style.along) = (Affine::IDENTITY, 0.);
+            }
+            // (One that only fades is the same picture.)
+            let opacity = match styles.as_mut_slice() {
+                [one] => std::mem::replace(&mut one.opacity, 1.),
+                _ => 1.,
+            };
+            out.push(Moving {
+                layout: TextLayout { styles, ..alone },
+                opacity,
+                places: places(from).collect(),
+            });
+        }
+        from = to;
+    }
+    Some(out)
 }
 
 /// Per source character (`chars` of them): variation settings moving its

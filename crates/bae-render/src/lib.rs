@@ -115,7 +115,7 @@ pub use renderer::{
 pub use request::{BitDepth, RenderPurpose, RenderRequest, Resolution, WorkFormat};
 pub use source::{
     BatchTarget, ContentPlane, EncodeContext, FrameBatch, FrameBatches, GpuImage, ImageAlpha,
-    LayerSource, SourceProvider, SourceProviders, SourceRequest,
+    LayerSource, MovingContent, SourceProvider, SourceProviders, SourceRequest,
 };
 
 thread_local! {
