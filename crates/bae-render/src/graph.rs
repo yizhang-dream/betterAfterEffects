@@ -1280,6 +1280,12 @@ pub trait SourceResolver {
         None
     }
 
+    /// What a layer draws at several times as pictures that only move
+    /// ([`crate::source::SourceProvider::moving`]).
+    fn moving(&mut self, _contents: &[CustomContent]) -> Option<Vec<crate::MovingContent>> {
+        None
+    }
+
     /// Whether the picture of `layer`, made of `content` and seen through `shown`, was the
     /// same in the frame before, and what shows of it moves: drawn whole, it is kept from
     /// then on. A matter of speed alone.
@@ -2558,12 +2564,58 @@ impl Builder<'_, '_> {
         (0..n).map(one).collect()
     }
 
+    /// What `layer`, that changes while the shutter is open, is blurred from: its characters
+    /// where they only move, each at as many places as a layer that goes as far has and
+    /// otherwise as the shutter opens (AE 26.2.1); else [`Self::exposures`], as shapes in AE.
+    fn while_open(&mut self, comp: &RenderComp, layer: &RenderLayer) -> Vec<RenderLayer> {
+        let characters = self.characters(layer);
+        characters.unwrap_or_else(|| Self::exposures(comp, layer))
+    }
+
+    /// The characters of 2D text layer `layer` as layers of their own, top first.
+    fn characters(&mut self, layer: &RenderLayer) -> Option<Vec<RenderLayer>> {
+        let masks = |m: &RenderMask| m.mode != crate::blend::MaskMode::None && m.shape.closed;
+        // (Its masks stay where they are.)
+        if layer.matrix_3d.is_some() || layer.masks.iter().any(masks) {
+            return None;
+        }
+        let contents = layer.content_samples.iter().map(|c| match c {
+            LayerContent::Custom(c) => Some(c.clone()),
+            _ => None,
+        });
+        let parts = self
+            .sources
+            .moving(&contents.collect::<Option<Vec<_>>>()?)?;
+        let one = |part: crate::MovingContent| {
+            let (n, own) = (part.places.len(), &layer.motion_samples);
+            let place = |(k, place): (usize, &DAffine2)| {
+                let layer = own
+                    .get(k * own.len() / n)
+                    .map_or(layer.transform, |s| s.transform);
+                crate::motion::LayerSample {
+                    transform: layer * *place,
+                    matrix_3d: None,
+                }
+            };
+            let samples: Vec<_> = part.places.iter().enumerate().map(place).collect();
+            RenderLayer {
+                content: LayerContent::Custom(part.content),
+                content_samples: Arc::default(),
+                transform: samples[n / 2].transform,
+                motion_samples: samples.into(),
+                opacity: part.opacity,
+                ..plain(layer)
+            }
+        };
+        Some(parts.into_iter().rev().map(one).collect())
+    }
+
     /// The planes of `layer` alone, or what it draws at each of the shutter's times, seen as
     /// in `comp`: what its effects, matte and layer styles get (AE runs them on the
     /// characters where they are in the composition).
     fn parts_in_the_comp(&mut self, comp: &RenderComp, layer: &RenderLayer) -> Option<RenderComp> {
         let parts: Vec<RenderLayer> = if self.changes(layer) {
-            Self::exposures(comp, layer)
+            self.while_open(comp, layer)
         } else {
             let planes = self.planes(layer)?;
             let plain = plain(layer);
@@ -3893,8 +3945,9 @@ impl Builder<'_, '_> {
         }
         if self.changes(layer) {
             let mut ink = IRect::EMPTY;
-            for part in Self::exposures(comp, layer) {
-                let one = self.surface_ink(comp, &part, &[], scale, told, masked)?;
+            for part in self.while_open(comp, layer) {
+                let samples = part.motion_samples.clone();
+                let one = self.surface_ink(comp, &part, &samples, scale, told, masked)?;
                 ink = match (ink.is_empty(), one.is_empty()) {
                     (true, _) => one,
                     (_, true) => ink,
