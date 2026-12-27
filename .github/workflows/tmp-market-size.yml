@@ -1,0 +1,18 @@
+name: tmp market size
+on: { push: { branches: ['tmp/market-size-*'] } }
+permissions: { contents: write }
+env: { CARGO_TERM_COLOR: never, CARGO_INCREMENTAL: 0 }
+jobs:
+  size:
+    if: ${{ !endsWith(github.ref, '-out') }}
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - run: |
+          mkdir -p /tmp/o; cargo xtask size --no-breakdown --json /tmp/o/size.json > /tmp/o/log.txt 2>&1; echo "exit $?" >> /tmp/o/log.txt; tail -20 /tmp/o/log.txt
+          cd /tmp/o && git init -q . && git config user.name ci && git config user.email ci@users.noreply.github.com
+          sed -i 's#[A-Za-z]:[^ "]*betterAfterEffects[^ "]*target#target#g' log.txt size.json
+          tail -40 log.txt > l && mv l log.txt; git add log.txt size.json && git commit -q -m out && git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" HEAD:refs/heads/tmp/market-size-with-out
