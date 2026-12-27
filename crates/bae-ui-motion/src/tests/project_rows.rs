@@ -59,6 +59,10 @@ fn the_rows_that_are_seen_have_their_pictures() {
     let seen = panel.row_pictures.count();
     assert!((10..60).contains(&seen), "{seen}");
     scroll(&h, &mut panel, -400.0);
+    // (A turn of the wheel goes on for some frames.)
+    for _ in 0..30 {
+        h.frame("project", &mut panel, Vec::new());
+    }
     settle(&h, &mut panel);
     let now = panel.row_pictures.count();
     assert!(now > seen && now < 90, "{seen}, then {now}");
