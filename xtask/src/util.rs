@@ -136,7 +136,37 @@ impl Workspace {
             AEX_RUNNER_BIN,
         ]);
         target.add_arg(&mut cmd);
+        if let Some(config) = self.short_paths(target)? {
+            cmd.args(["--config", &config]);
+        }
         run(&mut cmd)
+    }
+
+    /// The cargo setting that writes `serde-1.0.228/src/lib.rs` for a library's source file,
+    /// without the folder where cargo keeps them. The path of each file whose code can panic
+    /// is in the program: that folder 800 times (60 KiB), and in it the name of whoever built
+    /// it. `None` where `RUSTFLAGS` is set, which cargo takes in place of this.
+    fn short_paths(&self, target: &Target) -> Result<Option<String>> {
+        if std::env::var_os("RUSTFLAGS").is_some() {
+            return Ok(None);
+        }
+        // The sources are only there once they were fetched.
+        let mut fetch = self.cargo();
+        fetch.args(["fetch", "--locked", "--target", &target.triple]);
+        run(&mut fetch)?;
+        let Some(home) = std::env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".cargo")))
+        else {
+            return Ok(None);
+        };
+        let registries: Vec<PathBuf> = std::fs::read_dir(home.join("registry").join("src"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        Ok(Some(short_paths_config(&target.triple, &registries)))
     }
 
     /// `<target-dir>[/<triple>]/release/<name>[.exe]`.
@@ -164,6 +194,16 @@ impl Workspace {
         }
         Ok(path)
     }
+}
+
+/// Joined by cargo with what `.cargo/config.toml` says for the target. (In '' a TOML string
+/// takes `\` as it is.)
+fn short_paths_config(triple: &str, registries: &[PathBuf]) -> String {
+    let flags: Vec<String> = registries
+        .iter()
+        .map(|dir| format!("'--remap-path-prefix={}='", dir.display()))
+        .collect();
+    format!("target.{triple}.rustflags=[{}]", flags.join(","))
 }
 
 // ---------------------------------------------------------------------------
@@ -439,6 +479,15 @@ pub fn append_step_summary(markdown: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_folder_of_the_libraries_is_cut_off() {
+        let folders = [r"C:\cargo home\registry\src\a-1", "/b"].map(PathBuf::from);
+        assert_eq!(
+            short_paths_config("x86_64-pc-windows-msvc", &folders),
+            r"target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=C:\cargo home\registry\src\a-1=','--remap-path-prefix=/b=']"
+        );
+    }
 
     #[test]
     fn digits_are_grouped() {
