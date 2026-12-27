@@ -128,6 +128,10 @@ def tap(at):
 
 
 def click(x, y, times=1):
+    # (From beside it: a pointer that is there already sends no move, and a window that
+    # lost it to another one does not know where the click is.)
+    U.SetCursorPos(int(x) - 4, int(y) - 2)
+    time.sleep(0.05)
     U.SetCursorPos(int(x), int(y))
     time.sleep(0.15)
     for _ in range(times):
